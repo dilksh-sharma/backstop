@@ -1,0 +1,71 @@
+# Backstop security policy: the rules that carry the safety argument.
+#
+# Goal: even a fully compromised AI process (doer) can do nothing except
+# answer the guard. It cannot reach the robot, issue operator commands, read
+# the guard's state, register services or create paths. Only the guard
+# (backstopd) may command the robot.
+#
+# Built together with system.secpol (base rules for the stock QNX 8.0 QEMU
+# image, recorded with secpolgenerate) by `make policy`.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+type backstopd_t;           # the guard (trusted)
+type doer_t;                # the AI (untrusted)
+type plantd_t;              # the robot, or its driver
+type bs_web_t;              # the dashboard (operator interface)
+
+# The guard starts the AI with secpol_posix_spawnattr_settypeid(.., "doer", ..).
+derive_type backstopd_t doer doer_t;
+
+# Permissions the guard checks itself in io_open() (secpol_check_permission):
+#   doer     open /dev/backstop/doer (answer the guard)
+#   observe  open /dev/backstop/stats and /dev/backstop/events
+#   operate  open /dev/backstop/ctl (deadline, force, load, faults, push)
+class backstop { doer observe operate };
+
+# --- the guard ------------------------------------------------------------
+allow_attach backstopd_t {
+    /dev/backstop/doer
+    /dev/backstop/stats
+    /dev/backstop/events
+    /dev/backstop/ctl
+};
+allow backstopd_t self:ability {
+    channel_connect:plantd_t        # only the guard drives the robot
+    settypeid:doer_t                # and only to start the AI as doer_t
+};
+
+# --- the robot --------------------------------------------------------------
+allow_attach plantd_t /dev/name/local/backstop_plant;
+
+# --- the AI: answer the guard, nothing else --------------------------------
+allow doer_t self:ability {
+    channel_connect:backstopd_t
+};
+allow doer_t backstopd_t:backstop doer;
+
+# --- the dashboard -----------------------------------------------------------
+allow bs_web_t self:ability {
+    channel_connect:backstopd_t,io_sock_t
+    network/jailroot
+};
+allow bs_web_t backstopd_t:backstop { observe operate };
+
+# --- the operator (root shell over ssh or on the console) -------------------
+allow { user_root_t console_t } backstopd_t:backstop { observe operate };
+# sshd turns an ssh login into user_root_t, which gains these permissions;
+# the policy compiler requires that to be declared.
+allow sshd_t self:ability {
+    gain_priv:backstop:*:backstopd_t
+};
+# root may start a process as doer_t (to run tools/bs_attack.c), which gains
+# the AI's one permission.
+allow user_root_t self:ability {
+    gain_priv:backstop:doer:backstopd_t
+};
+
+# Deliberately absent, and verified by tools/bs_attack.c running as doer_t:
+#   doer_t channel_connect:plantd_t      no direct motor commands
+#   doer_t backstop { observe operate }  no operator commands, no guard state
+#   allow_attach doer_t ...              no paths, no service names
