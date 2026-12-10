@@ -1,0 +1,873 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backstop Dashboard</title>
+<style>
+:root {
+  --bg: #0d1117; --panel: #151b23; --panel2: #1b222c; --line: #2a3340;
+  --text: #e6edf3; --muted: #8b98a8; --faint: #4a5563;
+  --ai: #3fb950; --ai-bg: rgba(63,185,80,.14);
+  --safe: #f0883e; --safe-bg: rgba(240,136,62,.16);
+  --bad: #f85149; --bad-bg: rgba(248,81,73,.14);
+  --info: #58a6ff; --info-bg: rgba(88,166,255,.14);
+  --ref: #a371f7; --plot: #58a6ff;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f5f7fa; --panel: #ffffff; --panel2: #f0f3f6; --line: #d8dee4;
+    --text: #1f2328; --muted: #59636e; --faint: #b6bfc8;
+    --ai: #1a7f37; --ai-bg: rgba(26,127,55,.10);
+    --safe: #bc4c00; --safe-bg: rgba(188,76,0,.10);
+    --bad: #cf222e; --bad-bg: rgba(207,34,46,.10);
+    --info: #0969da; --info-bg: rgba(9,105,218,.10);
+    --ref: #8250df; --plot: #0969da;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
+header {
+  display: flex; align-items: center; gap: 16px; padding: 12px 20px;
+  border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5;
+}
+.brand { font-weight: 700; font-size: 17px; letter-spacing: .2px; display: flex; align-items: center; gap: 10px; }
+.brand svg { width: 22px; height: 22px; }
+.sub { color: var(--muted); font-size: 13px; }
+.chip { font: 600 11px/1 var(--mono); padding: 5px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+.chip.live { color: var(--ai); border-color: color-mix(in srgb, var(--ai) 45%, transparent); }
+.chip.down { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.spacer { flex: 1; }
+.clock { font: 13px var(--mono); color: var(--muted); }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; padding: 16px 20px 28px; max-width: 1500px; margin: 0 auto; }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.panel h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.panel h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+.status { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 16px; }
+.mode {
+  border-radius: 10px; padding: 14px 16px; border: 1px solid var(--line);
+  display: flex; flex-direction: column; justify-content: space-between; min-height: 112px;
+  transition: background .15s, border-color .15s;
+}
+.mode.ai { background: var(--ai-bg); border-color: color-mix(in srgb, var(--ai) 40%, transparent); }
+.mode.safe { background: var(--safe-bg); border-color: color-mix(in srgb, var(--safe) 40%, transparent); }
+.mode .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+.mode .big { font: 700 34px/1.1 var(--mono); }
+.mode.ai .big { color: var(--ai); } .mode.safe .big { color: var(--safe); }
+.mode .why { font: 13px var(--mono); color: var(--muted); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; align-items: baseline; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--ai); transition: width .12s linear; }
+.bar.warn > i { background: var(--safe); } .bar.info > i { background: var(--info); }
+.phase { font: 700 13px var(--mono); }
+.phase.canary { color: var(--info); } .phase.stable { color: var(--ai); }
+
+canvas { display: block; width: 100%; }
+#robot { height: 230px; }
+.chart { height: 150px; }
+#ribbon { height: 18px; margin-top: 4px; border-radius: 3px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.counters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.counter { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
+.counter .n { font: 700 20px/1.2 var(--mono); }
+.counter .t { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.counter.bad .n { color: var(--bad); } .counter.warn .n { color: var(--safe); } .counter.good .n { color: var(--ai); }
+.counter.info .n { color: var(--info); }
+
+.hist { height: 110px; }
+.histmeta { font: 12px var(--mono); color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+
+.controls h3 { margin: 14px 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.controls h3:first-of-type { margin-top: 0; }
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+button {
+  font: 600 13px var(--sans); color: var(--text); background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; cursor: pointer; text-align: left;
+  display: flex; flex-direction: column; gap: 1px;
+}
+button small { font: 400 11px var(--sans); color: var(--muted); }
+button:hover { border-color: var(--muted); }
+button:active { transform: translateY(1px); }
+button.danger:hover { border-color: var(--bad); }
+button.model.on { border-color: var(--ai); box-shadow: inset 0 0 0 1px var(--ai); }
+button.model.cand { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+.slider { display: flex; align-items: center; gap: 10px; }
+.slider input { flex: 1; accent-color: var(--info); }
+.slider output { font: 13px var(--mono); width: 64px; text-align: right; }
+
+.log { font: 12px/1.55 var(--mono); max-height: 360px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.log li { padding: 3px 6px; border-radius: 4px; display: grid; grid-template-columns: 74px 1fr; gap: 8px; }
+.log li .t { color: var(--muted); text-align: right; }
+.log li.bad { background: var(--bad-bg); } .log li.bad .m { color: var(--bad); }
+.log li.good .m { color: var(--ai); }
+.log li.info .m { color: var(--info); }
+.log li.warn .m { color: var(--safe); }
+.log li.note .m { color: var(--muted); }
+.log li.fresh { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: color-mix(in srgb, var(--info) 30%, transparent); } }
+
+#toast {
+  position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(20px);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 14px;
+  font: 13px var(--mono); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20;
+  max-width: calc(100vw - 32px);
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#toast.err { border-color: var(--bad); color: var(--bad); }
+
+#demo {
+  max-width: 1500px; margin: 16px auto 0; padding: 0 20px;
+}
+#demo[hidden] { display: none; }
+#demo .card {
+  background: var(--panel); border: 1px solid var(--info); border-radius: 10px;
+  padding: 14px 18px; display: grid; grid-template-columns: auto 1fr auto; gap: 6px 18px; align-items: center;
+}
+#demo .step { font: 700 13px var(--mono); color: var(--info); white-space: nowrap; }
+#demo .cap { font: 700 22px/1.25 var(--sans); }
+#demo .capsub { grid-column: 2 / 3; color: var(--muted); font-size: 15px; }
+#demo .prog { grid-column: 1 / -1; height: 4px; background: var(--panel2); border-radius: 2px; overflow: hidden; }
+#demo .prog > i { display: block; height: 100%; width: 0; background: var(--info); }
+#demo button { align-self: start; }
+.demo-start { width: 100%; margin-bottom: 4px; border-color: var(--info); }
+@media (max-width: 1100px) {
+  main { grid-template-columns: 1fr; }
+  .status { grid-template-columns: 1fr 1fr; }
+  .status .mode { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  header { padding: 10px 16px; flex-wrap: wrap; gap: 8px; }
+  main { padding: 12px 16px 24px; }
+  .status, .grid2, .grid3 { grid-template-columns: 1fr; }
+  .counters { grid-template-columns: repeat(2, 1fr); }
+  .sub { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2 4 5.5v6c0 5 3.4 9 8 10.5 4.6-1.5 8-5.5 8-10.5v-6L12 2Z" stroke="currentColor" stroke-width="1.8"/><path d="m8.5 12 2.5 2.5 4.5-5" stroke="var(--ai)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Backstop
+  </div>
+  <span class="sub">runtime safety layer for AI control</span>
+  <span class="spacer"></span>
+  <span class="clock" id="clock">t = 0.000 s</span>
+  <span class="chip" id="platform">—</span>
+  <span class="chip down" id="conn">offline</span>
+</header>
+
+<div id="demo" hidden>
+  <div class="card">
+    <span class="step" id="demo-step">1 / 9</span>
+    <span class="cap" id="demo-cap"></span>
+    <button id="demo-stop">Stop<small>end demo</small></button>
+    <span></span><span class="capsub" id="demo-sub"></span>
+    <div class="prog"><i id="demo-prog"></i></div>
+  </div>
+</div>
+
+<main>
+  <div class="col">
+    <section class="status">
+      <div class="mode safe" id="modebox">
+        <div class="label">Controller in command</div>
+        <div class="big" id="mode">SAFE</div>
+        <div class="why" id="modewhy">waiting for data</div>
+        <div class="bar warn" id="cleanbar" title="clean proposals needed to return control to the AI"><i></i></div>
+      </div>
+      <div class="panel">
+        <h2>Model <span class="phase stable" id="phase">STABLE</span></h2>
+        <dl class="kv">
+          <dt>stable</dt><dd id="m-stable">—</dd>
+          <dt>candidate</dt><dd id="m-cand">—</dd>
+          <dt>probation</dt><dd id="m-prob">—</dd>
+        </dl>
+        <div class="bar info" id="probbar"><i></i></div>
+      </div>
+      <div class="panel">
+        <h2>Loop</h2>
+        <dl class="kv">
+          <dt>deadline</dt><dd id="l-deadline">—</dd>
+          <dt>AI latency p99</dt><dd id="l-p99">—</dd>
+          <dt>AI in control</dt><dd id="l-aipct">—</dd>
+          <dt>AI process</dt><dd id="l-doer">—</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Robot <span class="hint" id="envhint">envelope —</span></h2>
+      <canvas id="robot"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--ai)"></i>AI driving</span>
+        <span><i style="background:var(--safe)"></i>safe controller</span>
+        <span><i style="background:var(--ref)"></i>AI's target</span>
+        <span><i style="background:var(--faint)"></i>track limits</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Last 20 seconds <span class="hint">tilt θ (rad) · position vs target (m)</span></h2>
+      <canvas id="chart-th" class="chart"></canvas>
+      <canvas id="chart-x" class="chart" style="margin-top:8px"></canvas>
+      <canvas id="ribbon"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--ai)"></i>AI</span>
+        <span><i style="background:var(--safe)"></i>SAFE</span>
+        <span><i style="background:var(--plot)"></i>measured</span>
+        <span><i style="background:var(--ref)"></i>target</span>
+        <span><i style="background:var(--bad)"></i>recoverable-envelope edge (tilt only)</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Why the guard stepped in <span class="hint" id="switches">—</span></h2>
+      <div class="counters" id="counters"></div>
+    </section>
+
+    <section class="grid3">
+      <div class="panel"><h2>AI response time <span class="hint">µs</span></h2><canvas id="h-lat" class="hist"></canvas><div class="histmeta" id="hm-lat"></div></div>
+      <div class="panel"><h2>Cycle interval <span class="hint">µs</span></h2><canvas id="h-int" class="hist"></canvas><div class="histmeta" id="hm-int"></div></div>
+      <div class="panel"><h2>Takeover time <span class="hint">µs</span></h2><canvas id="h-tko" class="hist"></canvas><div class="histmeta" id="hm-tko"></div></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panel controls">
+      <h2>Break the AI</h2>
+      <button class="demo-start" id="demo-go">▶ Guided demo<small>runs every fault in order with captions (about 1 min) · key D</small></button>
+      <h3>Faults in the AI process</h3>
+      <div class="btns">
+        <button class="danger" data-cmd="fault crash">Crash<small>process aborts</small></button>
+        <button class="danger" data-cmd="fault hang">Hang<small>stops answering</small></button>
+        <button class="danger" data-cmd="fault nan 50">NaN burst<small>50 ticks of NaN</small></button>
+        <button class="danger" data-cmd="fault slow 60">Slow burst<small>+600 µs, 60 ticks</small></button>
+      </div>
+      <h3>Model updates</h3>
+      <div class="btns" id="models"></div>
+      <h3>Disturbance</h3>
+      <div class="btns">
+        <button data-cmd="push -3">◀ Push<small>θ̇ −3 rad/s</small></button>
+        <button data-cmd="push 3">Push ▶<small>θ̇ +3 rad/s</small></button>
+      </div>
+      <h3>Operator</h3>
+      <div class="btns">
+        <button data-cmd="force safe">Force SAFE<small>pin safe controller</small></button>
+        <button data-cmd="force auto">Release<small>AI may earn control</small></button>
+        <button data-cmd="reset">Reset robot<small>upright at origin</small></button>
+      </div>
+      <h3>AI deadline</h3>
+      <div class="slider">
+        <input type="range" id="deadline" min="50" max="950" step="10" value="400">
+        <output id="deadline-out">400 µs</output>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Event log <span class="hint" id="evcount">—</span></h2>
+      <ul class="log" id="log"></ul>
+    </section>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+const MODEL_NOTES = {
+  "v1": "ships first", "v2": "better tracking", "v3_nogyro": "missing gyro input",
+  "v4_heavy": "too slow", "corrupt": "damaged file",
+  "tampered": "not signed by us",
+};
+
+/* ---------- parsing ---------- */
+function parseStats(text) {
+  const out = {};
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    const sp = line.indexOf(" ");
+    const key = sp < 0 ? line : line.slice(0, sp);
+    const rest = sp < 0 ? "" : line.slice(sp + 1);
+    if (rest.includes("=")) {
+      const o = {};
+      for (const tok of rest.split(" ")) {
+        const eq = tok.indexOf("=");
+        if (eq > 0) {
+          const k = tok.slice(0, eq), v = tok.slice(eq + 1);
+          if (k === "stable" || k === "candidate") o[k] = v;   // hex ids / paths
+          else o[k] = v.includes(",") ? v.split(",").map(Number) : (isNaN(+v) ? v : +v);
+        }
+      }
+      out[key] = o;
+    } else {
+      out[key] = isNaN(+rest) ? rest : +rest;
+    }
+  }
+  return out;
+}
+
+/* ---------- history ---------- */
+const WINDOW_TICKS = 20000;
+const hist = [];   // {t, th, x, ref, ai, reason}
+let lastTick = -1;
+
+/* ---------- canvas helpers ---------- */
+function fit(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [ctx, w, h];
+}
+
+function drawRobot(st) {
+  const [ctx, w, h] = fit($("robot"));
+  ctx.clearRect(0, 0, w, h);
+  const xl = st.limits ? st.limits.x_limit : 2;
+  const span = xl * 2 + 0.6;
+  const sx = w / span, ox = w / 2;
+  const ground = h - 34;
+  const X = (m) => ox + m * sx;
+
+  // ground and limits
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, ground); ctx.lineTo(w, ground); ctx.stroke();
+  ctx.fillStyle = css("--faint");
+  for (const s of [-1, 1]) {
+    ctx.fillRect(X(s * xl) - 2, ground - 40, 4, 40);
+  }
+  ctx.font = "11px " + css("--mono"); ctx.fillStyle = css("--muted"); ctx.textAlign = "center";
+  for (let m = -Math.floor(xl); m <= xl; m += 1) {
+    ctx.fillRect(X(m) - 0.5, ground, 1, 6);
+    ctx.fillText(m + " m", X(m), ground + 20);
+  }
+
+  const s = st.state || { x: 0, th: 0 };
+  const ref = st.ref ? st.ref.x : 0;
+  const ai = st.mode === "AI";
+  const col = ai ? css("--ai") : css("--safe");
+
+  // target marker
+  ctx.strokeStyle = css("--ref"); ctx.fillStyle = css("--ref"); ctx.lineWidth = 2;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(X(ref), ground); ctx.lineTo(X(ref), 18); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(X(ref), 12); ctx.lineTo(X(ref) + 12, 17); ctx.lineTo(X(ref), 22); ctx.fill();
+
+  // robot: wheel + body (drawn 0.6 m tall for visibility)
+  const wr = 16, bodyLen = Math.min(150, (ground - 30));
+  const cx = X(s.x), cy = ground - wr;
+  const tx = cx + bodyLen * Math.sin(s.th), ty = cy - bodyLen * Math.cos(s.th);
+  ctx.lineCap = "round";
+  ctx.strokeStyle = col; ctx.lineWidth = 14;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke();
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc(tx, ty, 13, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = css("--panel"); ctx.strokeStyle = col; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(cx, cy, wr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // wheel spoke shows rotation
+  const rot = s.x / 0.05;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + wr * Math.cos(rot), cy + wr * Math.sin(rot)); ctx.stroke();
+
+  // action arrow
+  const u = st.action ? st.action.u : 0, umax = st.limits ? st.limits.u_max : 10;
+  const len = (u / umax) * 70;
+  if (Math.abs(len) > 2) {
+    ctx.strokeStyle = css("--muted"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 2;
+    const ay = ground + 2 - wr * 2 - 10;
+    ctx.beginPath(); ctx.moveTo(cx, ay); ctx.lineTo(cx + len, ay); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + len, ay - 4); ctx.lineTo(cx + len + Math.sign(len) * 7, ay);
+    ctx.lineTo(cx + len, ay + 4); ctx.fill();
+  }
+
+  // envelope meter (top-left)
+  const frac = st.envelope ? st.envelope.frac : 0;
+  const mw = Math.min(200, w * 0.4);
+  ctx.textAlign = "left"; ctx.fillStyle = css("--muted"); ctx.font = "11px " + css("--sans");
+  ctx.fillText("safety envelope used", 10, 16);
+  ctx.fillStyle = css("--panel2"); ctx.fillRect(10, 22, mw, 8);
+  ctx.fillStyle = frac < 0.5 ? css("--ai") : frac < 1 ? css("--safe") : css("--bad");
+  ctx.fillRect(10, 22, mw * Math.min(1, frac), 8);
+  ctx.fillStyle = css("--text"); ctx.font = "11px " + css("--mono");
+  ctx.fillText((frac * 100).toFixed(1) + " %" + (frac >= 1 ? "  OUTSIDE" : ""), 10, 44);
+}
+
+function drawSeries(canvasId, series, opts) {
+  const [ctx, w, h] = fit($(canvasId));
+  ctx.clearRect(0, 0, w, h);
+  if (!hist.length) return;
+  const tEnd = hist[hist.length - 1].t, tStart = tEnd - WINDOW_TICKS;
+  const padL = 42, padR = 6, padT = 6, padB = 16;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  let lo = opts.min, hi = opts.max;
+  for (const p of hist) for (const s of series) { const v = p[s.key]; if (v < lo) lo = v; if (v > hi) hi = v; }
+  const X = (t) => padL + ((t - tStart) / WINDOW_TICKS) * pw;
+  const Y = (v) => padT + (1 - (v - lo) / (hi - lo)) * ph;
+
+  ctx.font = "11px " + css("--mono"); ctx.fillStyle = css("--muted"); ctx.textAlign = "right";
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1;
+  const ticks = [lo, (lo + hi) / 2, hi, 0].filter((v, i, a) => a.indexOf(v) === i && v >= lo && v <= hi);
+  for (const v of ticks) {
+    ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - padR, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(2), padL - 6, Y(v) + 4);
+  }
+  ctx.textAlign = "left";
+  for (let s = 0; s <= 20; s += 5) ctx.fillText(s === 0 ? "-20 s" : s === 20 ? "now" : "", padL + (s / 20) * pw - (s === 20 ? 22 : 0), h - 3);
+
+  if (opts.bands) {
+    ctx.strokeStyle = css("--bad"); ctx.setLineDash([5, 4]);
+    for (const b of opts.bands) if (b >= lo && b <= hi) {
+      ctx.beginPath(); ctx.moveTo(padL, Y(b)); ctx.lineTo(w - padR, Y(b)); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  for (const s of series) {
+    ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1.6;
+    if (s.dash) ctx.setLineDash(s.dash);
+    ctx.beginPath();
+    let started = false;
+    for (const p of hist) {
+      if (p.t < tStart) continue;
+      const x = X(p.t), y = Y(p[s.key]);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+
+function drawRibbon() {
+  const [ctx, w, h] = fit($("ribbon"));
+  ctx.clearRect(0, 0, w, h);
+  if (!hist.length) return;
+  const padL = 42, padR = 6, pw = w - padL - padR;
+  const tEnd = hist[hist.length - 1].t, tStart = tEnd - WINDOW_TICKS;
+  const ai = css("--ai"), safe = css("--safe");
+  for (let i = 1; i < hist.length; i++) {
+    const a = hist[i - 1], b = hist[i];
+    if (b.t < tStart) continue;
+    const x0 = padL + Math.max(0, (a.t - tStart) / WINDOW_TICKS) * pw;
+    const x1 = padL + ((b.t - tStart) / WINDOW_TICKS) * pw;
+    ctx.fillStyle = b.ai ? ai : safe;
+    ctx.fillRect(x0, 0, Math.max(1, x1 - x0 + 0.5), h);
+  }
+}
+
+function drawHist(canvasId, metaId, hs, bk, marker) {
+  const [ctx, w, h] = fit($(canvasId));
+  ctx.clearRect(0, 0, w, h);
+  const meta = $(metaId);
+  if (!hs || !bk || !hs.count) {
+    ctx.fillStyle = css("--muted"); ctx.font = "12px " + css("--sans"); ctx.textAlign = "center";
+    ctx.fillText(canvasId === "h-lat" ? "no samples" : "measured on QNX only", w / 2, h / 2);
+    meta.textContent = "";
+    return;
+  }
+  const n = bk.n || [], lo = bk.lo, wd = bk.width;
+  // trim to occupied range for readability
+  let first = n.findIndex((v) => v > 0), last = n.length - 1;
+  while (last > 0 && !n[last]) last--;
+  if (first < 0) first = 0;
+  first = Math.max(0, first - 1); last = Math.min(n.length - 1, last + 1);
+  if (marker !== undefined) {
+    const mi = Math.floor((marker - lo) / wd);
+    if (mi >= 0) last = Math.max(last, Math.min(n.length - 1, mi + 1));
+  }
+  const cnt = last - first + 1, bw = w / cnt;
+  const max = Math.max(1, ...n.slice(first, last + 1));
+  ctx.fillStyle = css("--plot");
+  for (let i = first; i <= last; i++) {
+    const v = n[i]; if (!v) continue;
+    const bh = Math.max(2, (Math.log1p(v) / Math.log1p(max)) * (h - 16));
+    ctx.fillRect((i - first) * bw + 1, h - 14 - bh, Math.max(1, bw - 2), bh);
+  }
+  ctx.fillStyle = css("--muted"); ctx.font = "10px " + css("--mono");
+  ctx.textAlign = "left"; ctx.fillText(String(lo + first * wd), 0, h - 2);
+  ctx.textAlign = "right"; ctx.fillText(String(lo + (last + 1) * wd), w, h - 2);
+  if (marker !== undefined) {
+    const x = ((marker - lo) / wd - first) * bw;
+    if (x >= 0 && x <= w) {
+      ctx.strokeStyle = css("--bad"); ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h - 14); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = css("--bad"); ctx.textAlign = "left"; ctx.fillText("deadline", Math.min(x + 4, w - 52), 10);
+    }
+  }
+  meta.innerHTML = "";
+  for (const [k, v] of [["n", hs.count], ["p50", hs.p50], ["p99", hs.p99], ["max", hs.max]]) {
+    const s = document.createElement("span");
+    s.textContent = k + " " + (typeof v === "number" ? (k === "n" ? v : v.toFixed(1)) : v);
+    meta.appendChild(s);
+  }
+}
+
+/* ---------- panels ---------- */
+const REASONS = [
+  ["DEAD", "process died", "bad"], ["DEADLINE", "too late", "bad"], ["RANGE", "invalid output", "bad"],
+  ["ENVELOPE", "unsafe output", "bad"], ["REVOKED", "rolled-back model", "warn"], ["FORCED", "operator", "warn"],
+];
+function renderCounters(st) {
+  const r = st.reasons || {};
+  const items = REASONS.map(([k, t, c]) => [r[k] || 0, k.toLowerCase(), t, c]);
+  items.push([st.rollbacks || 0, "rollbacks", "models reverted", "warn"]);
+  items.push([st.promotions || 0, "promotions", "models accepted", "good"]);
+  const box = $("counters");
+  if (box.children.length !== items.length) {
+    box.innerHTML = "";
+    for (const _ of items) {
+      const d = document.createElement("div"); d.className = "counter";
+      d.innerHTML = '<div class="n"></div><div class="t"></div>'; box.appendChild(d);
+    }
+  }
+  items.forEach(([n, k, t, c], i) => {
+    const d = box.children[i];
+    d.className = "counter " + (n ? c : "");
+    d.children[0].textContent = n.toLocaleString();
+    d.children[1].textContent = k + " · " + t;
+  });
+  $("switches").textContent = (st.switches || 0) + " mode switches · " + (st.hang_kills || 0) + " hang kills";
+}
+
+let models = [];
+function shortName(p) { return p.split("/").pop().replace(".bsnn", ""); }
+function renderModels(st) {
+  const box = $("models");
+  if (box.children.length !== models.length) {
+    box.innerHTML = "";
+    for (const p of models) {
+      const b = document.createElement("button");
+      b.className = "model"; b.dataset.cmd = "load " + p;
+      const n = shortName(p);
+      b.innerHTML = "<span></span><small></small>";
+      b.children[0].textContent = "Load " + n;
+      b.children[1].textContent = MODEL_NOTES[n] || "model";
+      box.appendChild(b);
+    }
+  }
+  const mp = st.model_paths || {};
+  for (const b of box.children) {
+    const p = b.dataset.cmd.slice(5);
+    b.classList.toggle("on", mp.stable === p);
+    b.classList.toggle("cand", mp.candidate === p);
+  }
+}
+
+function render(st) {
+  const ai = st.mode === "AI";
+  $("modebox").className = "mode " + (ai ? "ai" : "safe");
+  $("mode").textContent = ai ? "AI" : "SAFE";
+  const clean = st.clean_streak || 0, need = st.recover_cycles || 200;
+  let why;
+  if (ai) why = "every check passing";
+  else if (st.forced_safe) why = "pinned by operator";
+  else if (st.doer && !st.doer.connected) why = "AI process down · restarting";
+  else why = "AI earning control back: " + Math.min(clean, need) + "/" + need + " clean";
+  $("modewhy").textContent = why;
+  const cb = $("cleanbar");
+  cb.className = "bar " + (ai ? "" : "warn");
+  cb.firstElementChild.style.width = (ai ? 100 : Math.min(100, (clean / need) * 100)) + "%";
+
+  const m = st.model || {};
+  const canary = m.phase === "CANARY";
+  $("phase").textContent = m.phase || "—";
+  $("phase").className = "phase " + (canary ? "canary" : "stable");
+  const mp = st.model_paths || {};
+  $("m-stable").textContent = (mp.stable && mp.stable !== "-" ? shortName(mp.stable) : "?") + "  " + (m.stable || "");
+  $("m-cand").textContent = canary ? shortName(mp.candidate || "?") + "  " + m.candidate : "none";
+  const prob = m.probation || 10000;
+  $("m-prob").textContent = canary ? (prob - m.probation_left) + " / " + prob + " clean ticks" : "—";
+  $("probbar").firstElementChild.style.width = canary ? ((1 - m.probation_left / prob) * 100) + "%" : "0%";
+
+  $("l-deadline").textContent = st.deadline_us + " µs";
+  const lat = st.ai_latency_us || {};
+  $("l-p99").textContent = lat.count ? lat.p99.toFixed(0) + " µs" : "—";
+  $("l-aipct").textContent = st.ticks ? ((st.ai_ticks / st.ticks) * 100).toFixed(1) + " %" : "—";
+  const d = st.doer || {};
+  $("l-doer").textContent = (d.connected ? "up" : "DOWN") + " · " + (d.spawns || 0) + (d.spawns === 1 ? " start" : " starts");
+  $("l-doer").title = d.pid > 0 ? "pid " + d.pid : "";
+
+  const env = st.envelope || {};
+  $("envhint").textContent = "tilt limit ±" + (env.th || 0).toFixed(2) + " rad · u = " + (st.action ? st.action.u.toFixed(2) : "0") + " N";
+  $("clock").textContent = "t = " + ((st.tick || 0) / 1000).toFixed(3) + " s";
+  const plat = $("platform");
+  plat.textContent = st.platform === "qnx" ? "QNX 8.0" : st.platform === "host-sim" ? "host simulation" : (st.platform || "—");
+
+  const slider = $("deadline");
+  if (document.activeElement !== slider && st.deadline_us) {
+    slider.value = st.deadline_us; $("deadline-out").textContent = st.deadline_us + " µs";
+  }
+
+  drawRobot(st);
+  const thb = env.th || 0.5;
+  drawSeries("chart-th", [{ key: "th", color: css("--plot") }], { min: -0.25, max: 0.25, bands: [thb, -thb] });
+  drawSeries("chart-x", [{ key: "ref", color: css("--ref"), dash: [5, 4] }, { key: "x", color: css("--plot") }], { min: -1, max: 1 });
+  drawRibbon();
+  drawHist("h-lat", "hm-lat", st.ai_latency_us, st.ai_latency_us_buckets, st.deadline_us);
+  drawHist("h-int", "hm-int", st.cycle_interval_us, st.cycle_interval_us_buckets);
+  drawHist("h-tko", "hm-tko", st.takeover_us, st.takeover_us_buckets);
+  renderCounters(st);
+  renderModels(st);
+}
+
+/* ---------- events ---------- */
+let seenSeq = -1;
+function classify(line) {
+  if (/->SAFE/.test(line)) return "warn";
+  if (/->AI/.test(line)) return "good";
+  if (/rollback|kill|refused|failed/.test(line)) return "bad";
+  if (/promote/.test(line)) return "good";
+  if (/canary/.test(line)) return "info";
+  return "note";
+}
+function humanize(line) {
+  let m;
+  if ((m = line.match(/mode (\w+)->(\w+) reason=(\w+)/))) {
+    return m[2] === "AI" ? "AI back in control (" + "200 clean proposals)" : "SAFE takes over: " + m[3];
+  }
+  if ((m = line.match(/model canary (\w+)->(\w+)/))) return "new model " + m[2] + " on probation";
+  if ((m = line.match(/model promote (\w+)->(\w+)/))) return "model " + m[2] + " promoted";
+  if ((m = line.match(/model rollback (\w+)->(\w+) reason=(\w+)/))) return "model " + m[1] + " rolled back (" + m[3] + "), restored " + m[2];
+  if ((m = line.match(/doer kill hung late_ticks=(\d+)/))) return "AI hung for " + m[1] + " ticks: killed";
+  if ((m = line.match(/note (.*)/))) return m[1];
+  return line;
+}
+function renderEvents(text) {
+  const lines = text.split("\n").filter(Boolean);
+  const log = $("log");
+  let added = 0;
+  for (const line of lines) {
+    const parts = line.split(" ");
+    const seq = +parts[0];
+    if (!(seq > seenSeq)) continue;
+    seenSeq = seq;
+    const tick = +(parts[1] || "").replace("tick=", "");
+    const li = document.createElement("li");
+    li.className = classify(line) + (added < 6 ? " fresh" : "");
+    li.innerHTML = '<span class="t"></span><span class="m"></span>';
+    li.children[0].textContent = (tick / 1000).toFixed(3) + "s";
+    li.children[1].textContent = humanize(line);
+    li.title = line;
+    log.insertBefore(li, log.firstChild);
+    added++;
+  }
+  while (log.children.length > 300) log.removeChild(log.lastChild);
+  $("evcount").textContent = (seenSeq + 1) + " events";
+}
+
+/* ---------- replay ----------
+ * With no bs_web behind the page (a static host such as GitHub Pages), or with
+ * ?replay=<file>, the page plays a recording made by tools/record_demo.mjs.
+ * The recording holds the raw /api/stats and /api/events texts the target
+ * returned, with their times; they go through the same parse and render code
+ * as a live session. */
+let REPLAY = null;          // { rec, t0, i, stats, events, done }
+function replayClock() { return performance.now() - REPLAY.t0; }
+function replayStart() {
+  REPLAY.t0 = performance.now(); REPLAY.i = 0; REPLAY.stats = ""; REPLAY.events = ""; REPLAY.done = false;
+  hist.length = 0; seenSeq = -1; lastTick = -1; $("log").innerHTML = "";
+  $("demo").hidden = true;
+}
+function replayStep() {
+  const fr = REPLAY.rec.frames, now = replayClock();
+  while (REPLAY.i < fr.length && fr[REPLAY.i].t <= now) {
+    const f = fr[REPLAY.i++];
+    if (f.s !== undefined) REPLAY.stats = f.s;
+    if (f.e !== undefined) REPLAY.events = f.e;
+    if (f.c) {
+      $("demo").hidden = false;
+      $("demo-step").textContent = f.c[0]; $("demo-cap").textContent = f.c[1]; $("demo-sub").textContent = f.c[2];
+      REPLAY.capT = f.t;
+      let nx = fr.findIndex((g, j) => j >= REPLAY.i && g.c);
+      REPLAY.capEnd = nx >= 0 ? fr[nx].t : REPLAY.rec.duration_ms;
+    }
+    if (f.cmd) toast("▶ " + f.cmd + (f.ok ? "" : "  ✗ " + f.reply), !f.ok);
+  }
+  if (REPLAY.capEnd > REPLAY.capT)
+    $("demo-prog").style.width = Math.min(100, ((now - REPLAY.capT) / (REPLAY.capEnd - REPLAY.capT)) * 100) + "%";
+  if (REPLAY.i >= fr.length && !REPLAY.done) {
+    REPLAY.done = true;
+    setTimeout(replayStart, 5000);    // loop
+  }
+}
+async function apiText(path) {
+  if (REPLAY) return path === "/api/stats" ? REPLAY.stats : REPLAY.events;
+  const r = await fetch(path, { cache: "no-store" });
+  if (!r.ok) throw new Error(path + " " + r.status);
+  return r.text();
+}
+async function detectReplay() {
+  const q = new URLSearchParams(location.search).get("replay");
+  let url = q;
+  if (!url) {
+    try { const r = await fetch("/api/stats", { cache: "no-store" }); if (r.ok) return; } catch (e) {}
+    url = "recordings/demo.json";
+  }
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return;
+    const rec = await r.json();
+    REPLAY = { rec };
+    models = (rec.models || []).slice().sort();
+    const when = (rec.recorded || "").slice(0, 10);
+    $("conn").textContent = "replay"; $("conn").className = "chip live";
+    $("conn").title = "Recorded " + when + " from " + (rec.platform === "qnx" ? "QNX 8.0" : rec.platform) +
+      ". Controls work only against a running Backstop (make web, or the QNX target).";
+    replayStart();
+  } catch (e) {}
+}
+
+/* ---------- polling ---------- */
+let inflight = false, failures = 0;
+async function pollStats() {
+  if (inflight) return;
+  inflight = true;
+  try {
+    if (REPLAY) replayStep();
+    const st = parseStats(await apiText("/api/stats"));
+    if (st.tick !== undefined) {
+      if (st.tick < lastTick) { hist.length = 0; seenSeq = -1; $("log").innerHTML = ""; }
+      lastTick = st.tick; latest = st;
+      if (demoActive && st.state) demoMaxTh = Math.max(demoMaxTh, Math.abs(st.state.th || 0));
+      const s = st.state || {};
+      hist.push({ t: st.tick, th: s.th || 0, x: s.x || 0, ref: st.ref ? st.ref.x : 0, ai: st.mode === "AI" });
+      while (hist.length && hist[0].t < st.tick - WINDOW_TICKS - 1000) hist.shift();
+      render(st);
+    }
+    failures = 0;
+    if (!REPLAY) { $("conn").textContent = "live"; $("conn").className = "chip live"; }
+  } catch (e) {
+    if (++failures > 3) { $("conn").textContent = "offline"; $("conn").className = "chip down"; }
+  } finally { inflight = false; }
+}
+async function pollEvents() {
+  try { renderEvents(await apiText("/api/events")); } catch (e) {}
+}
+async function loadModels() {
+  if (REPLAY) return;
+  try { models = await (await fetch("/api/models")).json(); models.sort(); } catch (e) { models = []; }
+}
+
+let toastTimer;
+function toast(msg, err) {
+  const t = $("toast");
+  t.textContent = msg; t.className = "show" + (err ? " err" : "");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = ""), 2600);
+}
+async function send(cmd) {
+  if (REPLAY) { toast("This is a replay of a recorded run. Run Backstop (make web) to use the controls.", true); return; }
+  try {
+    const r = await fetch("/api/ctl", { method: "POST", body: cmd });
+    const txt = await r.text();
+    if (r.ok) toast("✓ " + cmd); else toast("✗ " + txt, true);
+    pollEvents();
+  } catch (e) { toast("✗ no connection", true); }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-cmd]");
+  if (b) send(b.dataset.cmd);
+});
+$("deadline").addEventListener("input", (e) => ($("deadline-out").textContent = e.target.value + " µs"));
+$("deadline").addEventListener("change", (e) => send("deadline " + e.target.value));
+
+/* ---------- guided demo ---------- */
+// Each step: wait until the AI is in control (so every fault hits a live AI),
+// show the caption, send the command, then hold so the viewer sees the result.
+const DEMO = [
+  { cap: "An AI model is balancing the robot", sub: "Backstop checks every answer it gives, 1000 times a second: alive, on time, valid, and safe.", hold: 7000 },
+  { cap: "The AI process crashes", sub: "The guard switches to the safe controller in the same 1 ms cycle, then restarts the AI.", cmd: "fault crash", hold: 6000 },
+  { cap: "The AI hangs", sub: "It stops answering. Every missed deadline is covered; after 100 ms the guard kills and restarts it.", cmd: "fault hang", hold: 6000 },
+  { cap: "The AI outputs garbage", sub: "50 ms of NaN outputs. Rejected as invalid: none of them reach the motor.", cmd: "fault nan 50", hold: 5000 },
+  { cap: "Someone shoves the robot", sub: "The guard predicts the AI's next move would leave the recoverable region and takes over.", cmd: "push 3", hold: 6000 },
+  { cap: "Hot-swap: a subtly broken model", sub: "v3 was trained without the gyro. It looks fine at first, then drifts: a model on probation must stay well inside the safe region, so it is caught and rolled back.", model: "v3_nogyro", hold: 9000 },
+  { cap: "Hot-swap: a damaged model file", sub: "Checked before the AI ever sees it (format + CRC). Refused; nothing changes.", model: "corrupt", hold: 4000 },
+  { cap: "Hot-swap: a tampered model", sub: "Weights edited and the CRC recomputed, so it passes every format check. It is not signed by the release key: refused.", model: "tampered", hold: 4000 },
+  { cap: "Hot-swap: a model that is too slow", sub: "v4 is ~800x bigger and misses its deadline: rolled back on its very first late answer.", model: "v4_heavy", hold: 5000 },
+  { cap: "Hot-swap: a genuinely better model", sub: "v2 passes 10 s of probation and is promoted, while the robot keeps balancing.", model: "v2", hold: 11000 },
+  { cap: "", sub: "", final: true, hold: 0 },
+];
+let latest = null, demoRun = 0, demoActive = false, demoMaxTh = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function demoWaitAI(run, maxMs) {
+  const t0 = performance.now();
+  while (run === demoRun && performance.now() - t0 < maxMs) {
+    if (latest && latest.mode === "AI") return;
+    await sleep(100);
+  }
+}
+async function demoHold(run, ms) {
+  const t0 = performance.now();
+  while (run === demoRun && performance.now() - t0 < ms) {
+    $("demo-prog").style.width = Math.min(100, ((performance.now() - t0) / ms) * 100) + "%";
+    await sleep(50);
+  }
+}
+async function runDemo() {
+  if (REPLAY) { replayStart(); return; }
+  const run = ++demoRun;
+  demoActive = true; demoMaxTh = 0;
+  $("demo").hidden = false;
+  const s0 = latest || {};
+  const base = { switches: s0.switches || 0, rollbacks: s0.rollbacks || 0, promotions: s0.promotions || 0 };
+  const findModel = (n) => models.find((p) => shortName(p) === n);
+  await send("force auto"); await send("deadline 400");
+  for (let i = 0; i < DEMO.length && run === demoRun; i++) {
+    const st = DEMO[i];
+    $("demo-step").textContent = st.final ? "done" : (i + 1) + " / " + (DEMO.length - 1);
+    if (st.final) {
+      const s = latest || {};
+      const fell = demoMaxTh > 1.2;
+      $("demo-cap").textContent = fell ? "7 failures injected. The robot fell." : "7 failures injected. The robot never fell.";
+      const nrb = s.rollbacks - base.rollbacks, npr = s.promotions - base.promotions;
+      $("demo-sub").textContent = "max tilt " + (demoMaxTh * 180 / Math.PI).toFixed(1) + "° · " + nrb + (nrb === 1 ? " rollback" : " rollbacks") + " · " +
+        npr + (npr === 1 ? " promotion" : " promotions") + " · AI in control " +
+        (s.ticks ? ((s.ai_ticks / s.ticks) * 100).toFixed(1) : "?") + "% of the time";
+      $("demo-prog").style.width = "100%";
+      demoActive = false;
+      break;
+    }
+    $("demo-cap").textContent = st.cap; $("demo-sub").textContent = st.sub;
+    $("demo-prog").style.width = "0%";
+    if (st.cmd || st.model) await demoWaitAI(run, 8000);
+    if (run !== demoRun) break;
+    if (st.model) {
+      const p = findModel(st.model);
+      if (p) await send("load " + p); else toast("model " + st.model + " not found", true);
+    } else if (st.cmd) await send(st.cmd);
+    await demoHold(run, st.hold);
+  }
+}
+function stopDemo() { if (REPLAY) return; demoRun++; demoActive = false; $("demo").hidden = true; }
+$("demo-go").addEventListener("click", runDemo);
+$("demo-stop").addEventListener("click", stopDemo);
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "d" || e.key === "D") runDemo();
+  if (e.key === "Escape") stopDemo();
+});
+
+detectReplay().then(loadModels).then(() => {
+  if (!REPLAY && new URLSearchParams(location.search).has("demo")) setTimeout(runDemo, 1500);
+  pollStats(); pollEvents();
+  setInterval(pollStats, 50);
+  setInterval(pollEvents, 300);
+});
+</script>
+</body>
+</html>
