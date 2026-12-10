@@ -1,0 +1,280 @@
+# Backstop
+
+A runtime safety layer for AI-controlled machines on **QNX 8.0**. A neural
+network drives a robot; Backstop guarantees that a crash, hang, late answer or
+unsafe output from the network never reaches the actuators, and that a bad
+model update is caught and rolled back while the robot keeps running.
+
+It is the Simplex architecture (untrusted AI controller + simple trusted
+controller + a guard that picks between them every cycle) built natively on
+the QNX microkernel: message passing, pulses, timers and a resource manager
+instead of a hypervisor.
+
+> Built for the QNX Global Hackathon (Robotics & Medical). Runs on QNX 8.0.
+
+- **Demo video (under 3 min):** _YouTube link added before submission_
+- **Try it in your browser, nothing to install:** <https://dilksh-sharma.github.io/backstop/>.
+  It replays a guided-demo run recorded on QNX 8.0 ([`www/recordings/demo.json`](www/recordings/demo.json)),
+  through the same dashboard code that runs against the live target.
+- **Codelab:** [docs/TUTORIAL.md](docs/TUTORIAL.md): hard deadlines on an untrusted process with QNX message passing.
+- **Category:** Robotics & Medical. **Target:** QNX SDP 8.0, x86_64 under QEMU. **Toolchain:** `qcc -Vgcc_ntox86_64`.
+
+## Where to look
+
+Every claim maps to code you can read and output you can reproduce.
+
+| Claim | Code | Output / proof |
+|---|---|---|
+| It runs on QNX 8.0 | [`qnx.mk`](qnx.mk) (`qcc -Vgcc_ntox86_64`), [`scripts/qemu-image.sh`](scripts/qemu-image.sh) (`mkqnximage`) | `uname -a` and `pidin` in [docs/qnx-results.md](docs/qnx-results.md); the dashboard chip reads `QNX 8.0` (`platform qnx` in `/dev/backstop/stats`) |
+| A 1 kHz loop driven by kernel timers, not sleeps | `main()` in [`src/guard/backstopd.c`](src/guard/backstopd.c): `timer_create` + `SIGEV_PULSE_INIT` for the tick and the deadline; `on_tick()`, `on_deadline()` | `cycle_interval_us` histogram in `/dev/backstop/stats` |
+| The AI is blocked until the guard releases it, one message per cycle | `io_devctl()` holds the doer's `devctl` reply; `reply_state()` releases it with `MsgReply`; client side in `main()` of [`src/doer/doer.c`](src/doer/doer.c) | `ai_latency_us` histogram; AI answer mean 6.7 µs on QNX |
+| A dead AI is detected by the kernel, with no heartbeat | `ChannelCreate(_NTO_CHF_DISCONNECT \| _NTO_CHF_UNBLOCK \| _NTO_CHF_FIXED_PRIORITY)` in `main()`; `io_close_ocb()`, `io_unblock()` | `DEAD` in `/dev/backstop/events` in the same cycle as `slay -s KILL doer` |
+| The four checks and the model probation | `bs_guard_decide()` in [`src/core/guard_core.c`](src/core/guard_core.c) | `reason_count` in `/dev/backstop/stats`; 518 checks in [`tests/test_core.c`](tests/test_core.c) (`make test`) |
+| The safe region is computed, not hand-tuned | LQR + Lyapunov envelope in [`src/core/safe_ctl.c`](src/core/safe_ctl.c) | invariance checked from 300 boundary states on the nonlinear plant (`make test`) |
+| The guard supervises and restarts the AI | `supervisor_thread()`: `posix_spawn` with `secpol_posix_spawnattr_settypeid(…, "doer")` | restart times in [docs/qnx-results.md](docs/qnx-results.md) |
+| The plant is a separate process only the guard may command | [`src/plant/plantd.c`](src/plant/plantd.c): `name_attach`, `MsgReceive` | `bs_attack` result below |
+| A compromised AI can't go around the guard | `permitted()` in backstopd (`secpol_check_permission`); [`policy/backstop.secpol`](policy/backstop.secpol); [`tools/bs_attack.c`](tools/bs_attack.c) | `on -T doer_t bs_attack`: 0 of 5 attempts allowed ([docs/security.md](docs/security.md)) |
+| If the guard itself dies or hangs, the robot is still held | `main()` in [`src/plant/plantd.c`](src/plant/plantd.c): `TimerTimeout(… _NTO_TIMEOUT_RECEIVE …)`, `_PULSE_CODE_DISCONNECT`; respawn loop in [`scripts/backstop-start.sh`](scripts/backstop-start.sh) | `slay -s KILL backstopd` → `guard restarted: driver held robot 1025 ms` in `/dev/backstop/events` |
+| No input sequence gets an unsafe action past the guard | [`tools/bs_verify.c`](tools/bs_verify.c) explores every reachable state of `bs_guard_decide()` (the real code) under every per-tick input | `make verify`: 2,952 states, 76,752 transitions, 9 properties hold; it found a real bug, fixed in [`guard_core.c`](src/core/guard_core.c) ([below](#checked-exhaustively-not-just-tested)) |
+| Only models signed with the release key are loaded | Ed25519 / SHA-512 in [`src/core/ed25519.c`](src/core/ed25519.c) (every constant derived by [`tools/gen_crypto_consts.py`](tools/gen_crypto_consts.py)); `bs_model_verify()` in [`src/core/signing.c`](src/core/signing.c); `backstopd -K`; [`tools/bs_sign.c`](tools/bs_sign.c) | `load tampered.bsnn` → `model refused: bad signature` on QNX; RFC 8032 vectors + 200 random cross-checks against pyca/cryptography (`tools/check_ed25519.py`, run in CI) |
+| Without Backstop the robot falls | [`tools/bs_campaign.c`](tools/bs_campaign.c) `--compare` | [Backstop vs. no guard vs. a watchdog](#backstop-vs-no-guard-vs-a-watchdog) below |
+
+## Results
+
+Measured on QNX 8.0 (x86_64 under QEMU); details in [docs/qnx-results.md](docs/qnx-results.md):
+
+- Every fault injected on the target was handled: crash, hang, kill, NaN
+  output, slow answers, push, and broken / corrupt / tampered / too-slow model
+  updates.
+  The good update was promoted, and the robot never fell.
+- AI answer time: mean 6.7 µs, max 243 µs against a 400 µs deadline; AI in
+  control 98.8% of a quiet run.
+- Host fault campaign: 10 scenarios × 100 trials, clean and with injected
+  system jitter. 2,000 trials: every bad update rejected, every good update
+  promoted, zero falls ([docs/fault-campaign-host.md](docs/fault-campaign-host.md)).
+- Under the QNX security policy, a process with the AI's type gets 0 of 5
+  attempts to bypass the guard: it can't reach the robot, write operator
+  commands, read the guard's state, or create paths. Not even root's shell
+  can drive the robot; only the guard can ([docs/security.md](docs/security.md)).
+
+## Backstop vs. no guard vs. a watchdog
+
+Is the guard doing the work? `make compare` runs the same 900 trials (9
+faults × 100, same seeds, same injection moments) three times: with **no
+guard** (the motor applies whatever the AI sends and holds the last command
+when it goes quiet), with a **standard 100 ms watchdog** (motor stops while
+the AI is silent, AI killed and restarted after 100 ms), and with
+**Backstop**. Robot falls:
+
+| Fault | No guard | Watchdog | **Backstop** |
+|---|---|---|---|
+| AI hangs | 100/100 | 0/100 | **0/100** |
+| Update: model missing gyro input | 100/100 | 100/100 | **0/100** |
+| Update: model too slow | 100/100 | 100/100 | **0/100** |
+| Crash, NaN burst, slow burst, shove, corrupt file, good update | 0/600 | 0/600 | **0/600** |
+| **Total** | **300/900** | **200/900** | **0/900** |
+
+With injected system jitter (`-j 0.0005`, the rate measured on QNX under
+QEMU) the totals are 300, 199 and **0**. A watchdog fixes hangs; only
+probation catches a bad model, and it is rolled back before it uses more than
+30% of the recoverable region. Full tables:
+[docs/fault-campaign-host.md](docs/fault-campaign-host.md#backstop-vs-no-guard-vs-a-watchdog).
+
+## Who guards the guard?
+
+The guard is one process, so what happens when *it* crashes or hangs? On QNX
+that is an ordinary process fault, and Backstop treats it like one:
+
+- **The motor driver notices.** `plantd` waits for each command with
+  `TimerTimeout()` on `MsgReceive()`. After 5 ms of silence (guard dead,
+  hung or stalled) the driver holds the robot with its own last-line
+  stabiliser, synthesised independently from the plant model, and keeps
+  physics on the wall clock.
+- **The kernel frees the motor.** When the dead guard's connection closes,
+  the disconnect pulse releases the plant, so only the *restarted* guard can
+  take over (`src/plant/plantd.c`).
+- **The guard comes back.** `backstop-start.sh` restarts `backstopd`, which
+  restarts the AI with the last trusted model and logs how long the driver
+  held the robot.
+
+Measured on QNX 8.0 ([docs/qnx-results.md](docs/qnx-results.md#who-guards-the-guard)):
+`slay -s KILL backstopd` → driver held the robot for 1,025 ms until the new
+guard took over; `slay -s STOP` for 2 s → held 2,019 ms; robot upright both
+times. In simulation (`make guard`, 100 trials per row, guard killed at a
+random moment):
+
+| Guard down for | Motor holds last command: fell | **Driver fallback: fell** |
+|---|---|---|
+| 100 ms | 0/100 | **0/100** |
+| 1 s | 96/100 | **0/100** |
+| 5 s | 100/100 | **0/100** |
+
+## Checked exhaustively, not just tested
+
+Tests and campaigns sample behaviour. `make verify` instead explores *every*
+state the guard's decision code can reach. [`tools/bs_verify.c`](tools/bs_verify.c)
+drives the real `bs_guard_decide()` breadth-first with every possible
+per-tick input: AI dead or late; an answer from any of three models
+(stable, on probation, rolled back) that is well inside the envelope,
+outside the tighter probation band, leaving the envelope, over the motor
+limit, NaN or infinite; plus operator loads, force-SAFE and AI restarts. It
+continues until no new state appears, and on every transition an independent
+monitor checks nine properties, including:
+
+- an AI action reaches the motor only if it is finite, within the limit and
+  keeps the robot inside the recoverable envelope (a model on probation:
+  inside the tighter band), and never while the operator forced SAFE;
+- control returns to the AI only after N consecutive clean answers;
+- the AI is killed exactly when it has been late N ticks in a row;
+- a model is promoted only after N clean answers of its own, never after a
+  bad one;
+- a rolled-back model never drives the robot again as a trusted model.
+
+Result: 2,952 reachable states and 76,752 transitions; all properties hold,
+across 256 threshold settings (largest: 6,544 states). Counters are capped
+above their thresholds to keep the space finite. A 2-million-tick random
+walk checks that the capped guard decides exactly like the uncapped one.
+
+**It found a bug the 518 tests and 2,000 campaign trials missed.** The guard
+remembered only the *last* rolled-back model. In 6 steps the checker
+produced: model 2 rolled back, model 3 rolled back, model 3 retried, then
+model 2 answers and drives the robot while model 3 is on probation. That
+answer was still envelope-checked, so the robot was never at risk, but it
+broke the promise that a rolled-back model needs an operator to come back.
+Now the guard keeps a set of revoked models (the last 8) and, during probation, refuses
+answers from any model other than the stable one and the candidate. The
+counterexample is a regression test in `tests/test_core.c`.
+
+## How it works
+
+```
+             /dev/backstop/doer (devctl, reply held until next tick)
+   doer  ────────────────────────────────────────────►  backstopd  ──MsgSend──►  plantd
+ (AI, MLP)  ◄──── state s_k + commands ───────────────  (guard, 1 kHz)  ◄── s_k ── (robot sim)
+                                                          │
+                     /dev/backstop/stats  events  ctl  ◄──┘  (low-priority mgmt thread)
+```
+
+Every millisecond the guard sends the last decision to the plant, replies to
+the AI's waiting message with the new state (which starts the AI's compute),
+and arms a 400 µs deadline. Whichever comes first, the AI's action or the
+deadline pulse, goes through four checks:
+
+| Check    | Trigger                                              | Reason     |
+|----------|------------------------------------------------------|------------|
+| Liveness | the AI's connection closed                           | `DEAD`     |
+| Timing   | deadline pulse beat the action                       | `DEADLINE` |
+| Range    | not finite, or beyond the motor limit                | `RANGE`    |
+| Envelope | predicted next state leaves the recoverable region   | `ENVELOPE` |
+
+Any failure uses the safe controller's action and switches to `SAFE`; the AI
+earns control back after 200 consecutive clean proposals.
+
+**The recoverable region is computed, not hand-tuned.** The safe controller
+is an LQR synthesised at start-up from the plant model. The envelope is the
+Lyapunov sublevel set `{z : zᵀPz ≤ c}` with `c` chosen so the LQR never
+saturates inside it, which makes it invariant: any state the guard admits,
+the safe controller can recover. The test suite checks this on the
+*nonlinear* plant from 300 random boundary states.
+
+**Safe model updates.** `load <model>` on the control path: the guard
+validates the file (format + CRC) before the AI ever sees it, then runs the
+new model on probation (canary) for 10 s. During probation the model must
+keep the robot inside 30% of the recoverable region, so a subtly wrong model
+is caught long before it nears the real edge. Any failure rolls back to the
+last promoted model; a clean probation promotes it. A model that never
+answers in time is rolled back on its first missed deadline, while isolated
+system-caused misses are tolerated.
+
+## Repository layout
+
+| Path | What |
+|------|------|
+| `src/core/` | Portable C: plant model, safe controller + envelope, guard decision logic, MLP, histograms, host simulator |
+| `src/guard/backstopd.c` | QNX guard: resource manager, pulses, timers, supervisor |
+| `src/doer/doer.c` | QNX AI process (untrusted) |
+| `src/plant/plantd.c` | QNX robot simulator |
+| `tools/train.py` | Trains the demo models (numpy only) |
+| `tools/bs_sim.c` | Host simulation of the full fault campaign |
+| `models/` | `v1` (ships), `v2` (good upgrade), `v3_nogyro` (unsafe), `v4_heavy` (too slow), `corrupt` (bad CRC), `tampered` (weights edited, CRC recomputed, v2's signature attached); `*.sig` Ed25519 signatures |
+| `keys/release.pub` | Release public key the guard trusts (`keys/*.key` is never committed) |
+| `tools/bs_sign.c` | `keygen`, `sign`, `verify` for model releases |
+| `tests/test_core.c` | Unit + end-to-end tests |
+| `tools/bs_attack.c` | Plays a compromised AI; shows what the security policy blocks |
+| `policy/` | QNX security policy: `backstop.secpol` (hand-written) + `system.secpol` (base) |
+| `tools/bs_campaign.c` | Measured fault campaign; results in [docs/fault-campaign-host.md](docs/fault-campaign-host.md) |
+| `tools/bs_verify.c` | Exhaustive state-space check of the guard decision logic (`make verify`) |
+| `src/web/bs_web.c`, `www/` | Dashboard server and page (runs on QNX or the host) |
+| `scripts/` | QEMU image build, deploy to target, start on target |
+| `docs/OVERVIEW.md` | Plain-language guide to the whole project |
+| `docs/qnx-results.md` | What was measured on QNX 8.0 |
+| `docs/security.md` | The security policy, how it was built, what it blocks |
+| `docs/TUTORIAL.md` | Codelab: hard deadlines on an untrusted process with QNX message passing |
+| `docs/VIDEO.md` | Demo video shot list |
+
+## Build and run
+
+### Host (Linux / WSL): logic, tests, simulation
+
+```sh
+make            # core library, simulator, tests
+make test       # 518 checks
+make verify     # exhaustive check of the guard logic: every reachable state
+make sim        # full demo fault campaign, trace in build/host/trace.csv
+make campaign   # measured fault campaign -> markdown table
+make compare    # same trials with no guard, a watchdog, and Backstop
+make guard      # the guard itself dies: with and without the driver fallback
+make replay     # no build, no QNX: dashboard replays a run recorded on QNX 8.0
+make web        # dashboard on http://localhost:8080/ against a live simulation
+make models     # retrain models (python3 + numpy)
+```
+
+### Dashboard
+
+`bs_web` serves `www/index.html` and a small HTTP API. On the QNX target it
+reads `/dev/backstop/stats` and `/dev/backstop/events` and writes
+`/dev/backstop/ctl` like any other client; with `--sim` it runs the whole
+loop in-process instead, so the dashboard works without a target. Both
+produce the same text formats (`src/core/report.c`).
+
+**Guided demo:** the *Guided demo* button (or key `D`, or opening `/?demo`)
+runs every fault in order with on-screen captions, in about one minute: crash,
+hang, NaN burst, push, then the broken, corrupt, too-slow and good model
+updates.
+
+### QNX 8.0 target (QEMU x86_64)
+
+Requires QNX SDP 8.0 (free non-commercial licence from myQNX) and
+`qemu-system-x86_64` on a Linux host (WSL2 works).
+
+```sh
+source ~/qnxsdp/qnxsdp-env.sh
+make qnx                       # -> build/qnx-x86_64/{backstopd,doer,plantd,bs_web}
+scripts/qemu-image.sh --secure # build + boot the QNX 8.0 VM with the security policy enforced
+scripts/deploy.sh              # copy to /data/backstop and start
+```
+
+`backstop-start.sh` starts `plantd`, `backstopd` (which spawns and supervises
+`doer`) and the dashboard on port 8080. On the target:
+
+```sh
+cat /dev/backstop/stats
+echo "fault crash" > /dev/backstop/ctl
+echo "load /data/backstop/models/v3_nogyro.bsnn" > /dev/backstop/ctl
+cat /dev/backstop/events
+```
+
+## Control commands (`/dev/backstop/ctl`)
+
+```
+deadline <us>                 set the AI response budget
+force safe | force auto       pin SAFE mode / release it
+fault crash|hang|nan|slow [n] inject a doer fault (n ticks)
+push <rad/s>                  shove the robot
+load <path.bsnn>              hot-swap the model (canary + rollback)
+reset                         reset the plant to upright
+```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

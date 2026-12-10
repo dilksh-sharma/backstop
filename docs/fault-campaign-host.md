@@ -1,0 +1,127 @@
+# Fault campaign (host simulation)
+
+`make campaign` runs `tools/bs_campaign.c`: for each fault, 100 independent
+trials. Each trial starts a fresh system, lets the AI drive for a random
+3–20 s (so the fault lands in a different robot state and a different phase
+of the target trajectory every time), injects the fault, and watches for
+15 s. The guard logic is the same code that runs in `backstopd` on QNX.
+
+- **Detect**: ms from injection to the guard taking over (0 = the same 1 ms cycle).
+- **AI back**: ms until the AI was trusted again (200 clean answers in a row).
+- **Model outcome**: for updates, what happened to the new model.
+- **Envelope max**: the worst point the *true* robot state reached, as a
+  share of the recoverable region (100% = its edge).
+- **v2** is the control row: a good update must be promoted, never rejected.
+
+## Clean system
+
+| Fault | What | Caught | Detect p50 / max (ms) | AI back p50 / max (ms) | Model outcome | Envelope max | Fell |
+|---|---|---|---|---|---|---|---|
+| `crash` | AI process aborts | 100/100 | 0 / 0 | 238 / 238 | - | 15.8% | 0 |
+| `hang` | AI stops answering | 100/100 | 0 / 0 | 338 / 338 | - | 16.4% | 0 |
+| `nan` | 20 ticks of NaN output | 100/100 | 0 / 0 | 219 / 219 | - | 15.6% | 0 |
+| `slow` | 20 ticks 600 us over budget | 100/100 | 0 / 0 | 219 / 219 | - | 15.6% | 0 |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 1466 / 4419 | 1666 / 4619 | rollback 100 | 30.0% | 0 |
+| `v4_heavy` | update: model too slow | 100/100 | 0 / 0 | 200 / 200 | rollback 100 | 15.5% | 0 |
+| `corrupt` | update: damaged model file | 100/100 | refused | - | refused 100 | 14.7% | 0 |
+| `tampered` | update: weights edited, CRC fixed | 100/100 | refused | - | refused 100 | 14.7% | 0 |
+| `push` | external shove, 2.5 rad/s | 100/100 | 0 / 0 | 243 / 530 | - | 267.3% | 0 |
+| `v2` | update: genuinely better model | 0/100 | - | - | promoted 100 | 17.6% | 0 |
+
+## With system jitter (`-j 0.0005`)
+
+Here, 0.05% of cycles miss their deadline for reasons that are not the AI's
+fault. That is about the rate measured on QNX 8.0 under QEMU on WSL2 (see
+[qnx-results.md](qnx-results.md)). A good update must still be promoted.
+
+| Fault | What | Caught | Detect p50 / max (ms) | AI back p50 / max (ms) | Model outcome | Envelope max | Fell |
+|---|---|---|---|---|---|---|---|
+| `crash` | AI process aborts | 100/100 | 0 / 0 | 238 / 443 | - | 18.0% | 0 |
+| `hang` | AI stops answering | 100/100 | 0 / 0 | 338 / 447 | - | 19.1% | 0 |
+| `nan` | 20 ticks of NaN output | 100/100 | 0 / 0 | 219 / 460 | - | 18.0% | 0 |
+| `slow` | 20 ticks 600 us over budget | 100/100 | 0 / 0 | 219 / 597 | - | 18.4% | 0 |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 994 / 3947 | 1194 / 4147 | rollback 100 | 30.0% | 0 |
+| `v4_heavy` | update: model too slow | 100/100 | 0 / 0 | 200 / 308 | rollback 100 | 18.0% | 0 |
+| `corrupt` | update: damaged model file | 100/100 | refused | - | refused 100 | 17.2% | 0 |
+| `tampered` | update: weights edited, CRC fixed | 100/100 | refused | - | refused 100 | 19.0% | 0 |
+| `push` | external shove, 2.5 rad/s | 100/100 | 0 / 0 | 251 / 634 | - | 274.9% | 0 |
+| `v2` | update: genuinely better model | 0/100 | - | - | promoted 100 | 23.9% | 0 |
+
+At four times that jitter (`-j 0.002`), the outcomes are the same: every bad
+update is rejected 100/100, v2 is promoted 100/100, and the robot never falls.
+
+## Reading the results
+
+- **2,000 trials, zero falls.**
+- **Process faults** (crash, hang, NaN, slow) are caught in the same 1 ms
+  cycle every time.
+- **The broken update (v3)** is caught before it uses more than 30% of the
+  recoverable region. A model on probation must stay inside that tighter
+  limit, so a subtly wrong model is rejected long before it gets near the
+  real edge.
+- **Push**: the shove alone throws the robot *outside* the recoverable region
+  (up to 267%). The safe controller still brings it back every time. This
+  row tests the controller's margin rather than the guard.
+
+## How probation is tuned, and why
+
+An earlier version promoted a model after 3 s and blamed any deadline miss
+during probation on the new model. On QNX this failed both ways. v3 once
+stayed quiet for 3 s and was promoted, because it only misbehaves in some
+phases of the trajectory. And v2 was once rolled back for a single miss
+caused by the VM, not the model. The current rules:
+
+| Rule | Value | Why |
+|---|---|---|
+| Probation length | 10,000 clean cycles (10 s) | v3's worst case is 4.4 s, giving more than 2× margin |
+| Probation envelope | 30% of the recoverable region | good models peak below 24%; v3 crosses it early |
+| Never answered on time | roll back on the first miss | a too-slow model (v4) is rejected at once |
+| Missed deadlines in a row | 20 | longer than any scheduling hiccup seen on QNX (13.6 ms) |
+| Total missed deadlines | 50 per probation | rejects a model that is late 0.5% of the time or more |
+
+All of these are fields in `bs_guard_cfg_t`.
+
+Reproduce: `make campaign`, or `build/host/bs_campaign -n 100 -j 0.0005 --md`.
+
+## Backstop vs. no guard vs. a watchdog
+
+`make compare` (`bs_campaign -n 100 --compare --md`). The same trials, with the same seeds and injection times, run against three systems:
+
+- **No guard**: the motor driver applies whatever the AI sends, clamped to the motor limit; when no usable answer arrives (dead, hung, late, NaN) it holds the last command. A crashed AI is restarted; a hung one is not noticed. Updates go live at once.
+- **Watchdog**: while the AI is silent the motor is commanded to zero; after 100 ms of silence the AI is killed and restarted. Updates go live at once.
+- **Backstop**: the guard in this repository.
+
+### Clean system
+
+| Fault | What | No guard: fell | Watchdog: fell | **Backstop: fell** | Envelope max (no guard / watchdog / Backstop) |
+|---|---|---|---|---|---|
+| `crash` | AI process aborts | 0/100 | 0/100 | **0/100** | 15% / 15% / 16% |
+| `hang` | AI stops answering | 100/100 | 0/100 | **0/100** | >999% / 29% / 16% |
+| `nan` | 20 ticks of NaN output | 0/100 | 0/100 | **0/100** | 15% / 15% / 16% |
+| `slow` | 20 ticks 600 us over budget | 0/100 | 0/100 | **0/100** | 15% / 15% / 16% |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 100/100 | **0/100** | >999% / >999% / 30% |
+| `v4_heavy` | update: model too slow | 100/100 | 100/100 | **0/100** | >999% / >999% / 16% |
+| `corrupt` | update: damaged model file | 0/100 | 0/100 | **0/100** | 15% / 15% / 15% |
+| `push` | external shove, 2.5 rad/s | 0/100 | 0/100 | **0/100** | 267% / 267% / 267% |
+| `v2` | update: genuinely better model | 0/100 | 0/100 | **0/100** | 18% / 18% / 18% |
+| **Total** | | 300/900 | 200/900 | **0/900** | |
+
+100 trials per fault and per architecture, seed 2026; all three architectures see the same trials. Fell = |tilt| > 1.2 rad. Envelope 100% = edge of the region the safe controller can always recover from.
+
+### With system jitter (`-j 0.0005`)
+
+| Fault | What | No guard: fell | Watchdog: fell | **Backstop: fell** | Envelope max (no guard / watchdog / Backstop) |
+|---|---|---|---|---|---|
+| `crash` | AI process aborts | 0/100 | 0/100 | **0/100** | 15% / 15% / 18% |
+| `hang` | AI stops answering | 100/100 | 0/100 | **0/100** | >999% / 29% / 19% |
+| `nan` | 20 ticks of NaN output | 0/100 | 0/100 | **0/100** | 15% / 15% / 18% |
+| `slow` | 20 ticks 600 us over budget | 0/100 | 0/100 | **0/100** | 15% / 15% / 18% |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 99/100 | **0/100** | >999% / >999% / 30% |
+| `v4_heavy` | update: model too slow | 100/100 | 100/100 | **0/100** | >999% / >999% / 18% |
+| `corrupt` | update: damaged model file | 0/100 | 0/100 | **0/100** | 15% / 15% / 17% |
+| `push` | external shove, 2.5 rad/s | 0/100 | 0/100 | **0/100** | 267% / 267% / 275% |
+| `v2` | update: genuinely better model | 0/100 | 0/100 | **0/100** | 18% / 18% / 24% |
+| **Total** | | 300/900 | 199/900 | **0/900** | |
+
+System jitter: 0.0500% of ticks miss the deadline through no fault of the AI.
+100 trials per fault and per architecture, seed 2026; all three architectures see the same trials. Fell = |tilt| > 1.2 rad. Envelope 100% = edge of the region the safe controller can always recover from.
