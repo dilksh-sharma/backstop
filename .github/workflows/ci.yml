@@ -1,0 +1,61 @@
+# Host checks on every push: build, unit + end-to-end tests, and a short
+# fault campaign comparing no guard, a watchdog and Backstop. The QNX build
+# needs the licensed SDP, so it is not run here; see docs/qnx-results.md.
+#
+# On main, the dashboard (www/) is also published to GitHub Pages, where it
+# replays www/recordings/demo.json (recorded on QNX 8.0) with no server.
+#
+# SPDX-License-Identifier: Apache-2.0
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make
+      - name: Tests
+        run: make test
+      - name: Exhaustive check of the guard logic
+        run: make verify
+      - name: Ed25519 against RFC 8032 and pyca/cryptography
+        run: |
+          pip install --quiet cryptography
+          python3 tools/gen_crypto_consts.py --check
+          python3 tools/check_ed25519.py
+      - name: Fault campaign (20 trials per fault, with baselines)
+        run: |
+          ./build/host/bs_campaign -n 20 --md | tee -a "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          ./build/host/bs_campaign -n 20 --compare --md | tee -a "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          ./build/host/bs_campaign -n 20 --guard --md | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pages:
+    # Pages needs a public repo on the free plan; runs once the repo is public.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && !github.event.repository.private
+    needs: host
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: www
+      - id: deploy
+        uses: actions/deploy-pages@v4
