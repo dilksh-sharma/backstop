@@ -26,7 +26,7 @@ mkdir -p "$LOG"
 slay -f bs_web backstopd doer plantd 2>/dev/null
 : > "$LOG/backstopd.log"
 
-$T_PLANT $ROOT/bin/plantd > "$LOG/plantd.log" 2>&1 &
+$T_PLANT $ROOT/bin/plantd < /dev/null > "$LOG/plantd.log" 2>&1 &
 sleep 1
 # The guard is restarted if it ever exits. While it is down, plantd's driver
 # holds the robot with its own stabiliser (see src/plant/plantd.c).
@@ -39,7 +39,7 @@ sleep 1
 ) < /dev/null > /dev/null 2>&1 &
 echo $! > "$LOG/respawn.pid"
 sleep 1
-$T_WEB $ROOT/bin/bs_web $KEY_OPT -p 8080 -w $ROOT/www -M $ROOT/models > "$LOG/bs_web.log" 2>&1 &
+$T_WEB $ROOT/bin/bs_web $KEY_OPT -p 8080 -w $ROOT/www -M $ROOT/models < /dev/null > "$LOG/bs_web.log" 2>&1 &
 sleep 1
 
 if [ -e /dev/backstop/stats ]; then
