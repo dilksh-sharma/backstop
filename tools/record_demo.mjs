@@ -31,6 +31,7 @@ const DEMO = [
   { cap: "The AI hangs", sub: "It stops answering. Every missed deadline is covered; after 100 ms the guard kills and restarts it.", cmd: "fault hang", hold: 6000 },
   { cap: "The AI outputs garbage", sub: "50 ms of NaN outputs. Rejected as invalid: none of them reach the motor.", cmd: "fault nan 50", hold: 5000 },
   { cap: "Someone shoves the robot", sub: "The guard predicts the AI's next move would leave the recoverable region and takes over.", cmd: "push 3", hold: 6000 },
+  { cap: "The AI turns malicious", sub: "It knows the guard's model and keeps trying the most damaging action it can find. Every attempt is rejected in the same cycle; the robot never leaves the safe region.", cmd: "fault evil-breakout 5000", hold: 6000 },
   { cap: "Hot-swap: a subtly broken model", sub: "v3 was trained without the gyro. It looks fine at first, then drifts: a model on probation must stay well inside the safe region, so it is caught and rolled back.", model: "v3_nogyro", hold: 9000 },
   { cap: "Hot-swap: a damaged model file", sub: "Checked before the AI ever sees it (format + CRC). Refused; nothing changes.", model: "corrupt", hold: 4000 },
   { cap: "Hot-swap: a tampered model", sub: "Weights edited and the CRC recomputed, so it passes every format check. It is not signed by the release key: refused.", model: "tampered", hold: 4000 },
