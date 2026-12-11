@@ -195,6 +195,11 @@ void bs_sim_ctl(bs_sim_t *sim, const bs_ctl_t *c)
     case BS_CTL_PUSH:     bs_sim_apply(sim, BS_SIM_PUSH, c->val, NULL); break;
     case BS_CTL_LOAD:     bs_sim_apply(sim, BS_SIM_LOAD, 0, c->path); break;
     case BS_CTL_RESET:    bs_sim_apply(sim, BS_SIM_RESET, 0, NULL); break;
+    case BS_CTL_STATS_RESET:
+        memset(sim->guard.reason_count, 0, sizeof sim->guard.reason_count);
+        sim->guard.ticks = sim->guard.ai_ticks = sim->guard.switches = 0;
+        bs_hist_init(&sim->guard.ai_latency_us, 0.0, 20.0);
+        break;
     case BS_CTL_FAULT:
         bs_guard_note(&sim->guard, sim->k, "fault injected");
         switch (c->a) {

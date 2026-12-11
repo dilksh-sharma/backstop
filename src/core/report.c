@@ -16,6 +16,7 @@ const char bs_ctl_help[] =
     "commands (one per line):\n"
     "  deadline <us>                 set the AI response budget (50..950)\n"
     "  force safe | force auto       pin SAFE mode / release it\n"
+    "  stats reset                   zero counters and histograms\n"
     "  fault crash|hang|nan|slow [n] inject a doer fault (n ticks)\n"
     "  fault evil[-tilt|-drift|-chatter|-breakout] [n]  AI turns malicious\n"
     "  push <rad/s>                  shove the robot\n"
@@ -53,6 +54,7 @@ size_t bs_report_stats(const bs_snapshot_t *v, char *buf, int cap)
     APPEND("envelope lyap=%.4f c=%.4f frac=%.5f xd=%.4f th=%.4f thd=%.4f\n",
            v->lyap, v->env_c, v->env_c > 0 ? v->lyap / v->env_c : 0.0,
            v->env_extent[0], v->env_extent[1], v->env_extent[2]);
+    APPEND("peak envelope_frac=%.5f abs_th=%.4f abs_x=%.4f\n", v->peak_frac, v->peak_th, v->peak_x);
     APPEND("deadline_us %u\n", v->deadline_us);
     APPEND("clean_streak %u\n", g->clean);
     APPEND("recover_cycles %u\n", g->cfg.recover_cycles);
@@ -167,6 +169,9 @@ int bs_ctl_parse(const char *line_in, bs_ctl_t *it, char *why, size_t whylen)
         snprintf(it->path, sizeof it->path, "%s", a1);
     } else if (!strcmp(cmd, "reset")) {
         it->kind = BS_CTL_RESET;
+    } else if (!strcmp(cmd, "stats")) {
+        if (!a1 || strcmp(a1, "reset")) BAD("stats reset");
+        it->kind = BS_CTL_STATS_RESET;
     } else {
         BAD("unknown command '%s'", cmd);
     }

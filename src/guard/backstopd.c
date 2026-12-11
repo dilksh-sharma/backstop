@@ -160,6 +160,7 @@ static struct {
     bs_hist_t  interval_us, takeover_us;
     uint64_t   late_discarded;
     uint64_t   ticks_coalesced;
+    double     peak_frac, peak_th, peak_x;      /* worst robot state since reset */
     uint64_t   doer_spawns;
     uint32_t   plant_episodes_seen;     /* driver fallback episodes already logged */
     int        plant_seen;              /* had a reply from the plant this run */
@@ -298,6 +299,17 @@ static void drain_queue(void)
                 rt.reset_pending = 1;
                 bs_guard_note(&rt.g, rt.tick, "plant reset");
                 break;
+            case BS_CTL_STATS_RESET:
+                /* in the RT thread, so nothing reads a half-cleared histogram */
+                bs_hist_init(&rt.interval_us, 900.0, 5.0);
+                bs_hist_init(&rt.takeover_us, 0.0, 25.0);
+                bs_hist_init(&rt.g.ai_latency_us, 0.0, 20.0);
+                memset(rt.g.reason_count, 0, sizeof rt.g.reason_count);
+                rt.g.ticks = rt.g.ai_ticks = rt.g.switches = 0;
+                rt.late_discarded = rt.ticks_coalesced = 0;
+                rt.peak_frac = rt.peak_th = rt.peak_x = 0.0;
+                bs_guard_note(&rt.g, rt.tick, "stats reset");
+                break;
             }
             break;
         case Q_DOER_SPAWNED:
@@ -332,6 +344,9 @@ static void publish_snapshot(void)
     snap.takeover_us = rt.takeover_us;
     snap.late_discarded = rt.late_discarded;
     snap.ticks_coalesced = rt.ticks_coalesced;
+    snap.peak_frac = rt.peak_frac;
+    snap.peak_th = rt.peak_th;
+    snap.peak_x = rt.peak_x;
     snap.doer_pid = atomic_load(&doer_pid);
     snap.doer_connected = rt.doer_open;
     snap.doer_spawns = rt.doer_spawns;
@@ -376,6 +391,10 @@ static int on_tick(message_context_t *ctp, int code, unsigned flags, void *h)
     m.push_thd = rt.push_pending;
     if (MsgSend(rt.plant_coid, &m, sizeof m, &r, sizeof r) == 0) {
         memcpy(rt.s, r.s, sizeof rt.s);
+        double fr = bs_safe_lyap(&rt.safe, rt.s) / rt.safe.c;
+        if (fr > rt.peak_frac) rt.peak_frac = fr;
+        if (fabs(rt.s[BS_ITH]) > rt.peak_th) rt.peak_th = fabs(rt.s[BS_ITH]);
+        if (fabs(rt.s[BS_IX]) > rt.peak_x) rt.peak_x = fabs(rt.s[BS_IX]);
         rt.push_pending = 0.0;
         rt.reset_pending = 0;
         /* The plant's driver holds the robot whenever the guard goes silent

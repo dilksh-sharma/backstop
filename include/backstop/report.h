@@ -36,6 +36,7 @@ typedef struct {
     double      env_c, lyap;
     double      env_extent[3];  /* half-widths on xd, th, thd */
     double      x_limit, u_max;
+    double      peak_frac, peak_th, peak_x;     /* worst since start / stats reset */
 } bs_snapshot_t;
 
 /* Fill the safe-controller derived fields (env_c, lyap, extents, limits). */
@@ -47,6 +48,7 @@ size_t bs_report_events(const bs_snapshot_t *v, char *buf, int cap);
 typedef enum {
     BS_CTL_DEADLINE, BS_CTL_FORCE, BS_CTL_FAULT, BS_CTL_PUSH, BS_CTL_LOAD,
     BS_CTL_RESET,
+    BS_CTL_STATS_RESET,     /* zero the measurement counters and histograms */
 } bs_ctl_kind_t;
 
 typedef struct {
