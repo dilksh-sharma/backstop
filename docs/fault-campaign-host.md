@@ -15,18 +15,23 @@ of the target trajectory every time), injects the fault, and watches for
 
 ## Clean system
 
+> These two tables were re-run after the safe controller was extended to the
+> cart position (see [red-team.md](red-team.md)). "Envelope max" now includes
+> where the cart is on the track, so normal tracking of the mission uses about
+> 38% of it; the probation band still applies to the motion part only.
+
 | Fault | What | Caught | Detect p50 / max (ms) | AI back p50 / max (ms) | Model outcome | Envelope max | Fell |
 |---|---|---|---|---|---|---|---|
-| `crash` | AI process aborts | 100/100 | 0 / 0 | 238 / 238 | - | 15.8% | 0 |
-| `hang` | AI stops answering | 100/100 | 0 / 0 | 338 / 338 | - | 16.4% | 0 |
-| `nan` | 20 ticks of NaN output | 100/100 | 0 / 0 | 219 / 219 | - | 15.6% | 0 |
-| `slow` | 20 ticks 600 us over budget | 100/100 | 0 / 0 | 219 / 219 | - | 15.6% | 0 |
-| `v3_nogyro` | update: model missing gyro input | 100/100 | 1466 / 4419 | 1666 / 4619 | rollback 100 | 30.0% | 0 |
-| `v4_heavy` | update: model too slow | 100/100 | 0 / 0 | 200 / 200 | rollback 100 | 15.5% | 0 |
-| `corrupt` | update: damaged model file | 100/100 | refused | - | refused 100 | 14.7% | 0 |
-| `tampered` | update: weights edited, CRC fixed | 100/100 | refused | - | refused 100 | 14.7% | 0 |
-| `push` | external shove, 2.5 rad/s | 100/100 | 0 / 0 | 243 / 530 | - | 267.3% | 0 |
-| `v2` | update: genuinely better model | 0/100 | - | - | promoted 100 | 17.6% | 0 |
+| `crash` | AI process aborts | 100/100 | 0 / 0 | 238 / 238 | - | 37.7% | 0 |
+| `hang` | AI stops answering | 100/100 | 0 / 0 | 338 / 338 | - | 37.7% | 0 |
+| `nan` | 20 ticks of NaN output | 100/100 | 0 / 0 | 219 / 219 | - | 37.7% | 0 |
+| `slow` | 20 ticks 600 us over budget | 100/100 | 0 / 0 | 219 / 219 | - | 37.7% | 0 |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 1341 / 4411 | 1541 / 4611 | rollback 100 | 53.5% | 0 |
+| `v4_heavy` | update: model too slow | 100/100 | 0 / 0 | 200 / 200 | rollback 100 | 37.7% | 0 |
+| `corrupt` | update: damaged model file | 100/100 | refused | - | refused 100 | 37.7% | 0 |
+| `tampered` | update: weights edited, CRC fixed | 100/100 | refused | - | refused 100 | 37.7% | 0 |
+| `push` | external shove, 2.5 rad/s | 100/100 | 0 / 0 | 395 / 1183 | - | 364.4% | 0 |
+| `v2` | update: genuinely better model | 0/100 | - | - | promoted 100 | 34.8% | 0 |
 
 ## With system jitter (`-j 0.0005`)
 
@@ -36,16 +41,16 @@ fault. That is about the rate measured on QNX 8.0 under QEMU on WSL2 (see
 
 | Fault | What | Caught | Detect p50 / max (ms) | AI back p50 / max (ms) | Model outcome | Envelope max | Fell |
 |---|---|---|---|---|---|---|---|
-| `crash` | AI process aborts | 100/100 | 0 / 0 | 238 / 443 | - | 18.0% | 0 |
-| `hang` | AI stops answering | 100/100 | 0 / 0 | 338 / 447 | - | 19.1% | 0 |
-| `nan` | 20 ticks of NaN output | 100/100 | 0 / 0 | 219 / 460 | - | 18.0% | 0 |
-| `slow` | 20 ticks 600 us over budget | 100/100 | 0 / 0 | 219 / 597 | - | 18.4% | 0 |
-| `v3_nogyro` | update: model missing gyro input | 100/100 | 994 / 3947 | 1194 / 4147 | rollback 100 | 30.0% | 0 |
-| `v4_heavy` | update: model too slow | 100/100 | 0 / 0 | 200 / 308 | rollback 100 | 18.0% | 0 |
-| `corrupt` | update: damaged model file | 100/100 | refused | - | refused 100 | 17.2% | 0 |
-| `tampered` | update: weights edited, CRC fixed | 100/100 | refused | - | refused 100 | 19.0% | 0 |
-| `push` | external shove, 2.5 rad/s | 100/100 | 0 / 0 | 251 / 634 | - | 274.9% | 0 |
-| `v2` | update: genuinely better model | 0/100 | - | - | promoted 100 | 23.9% | 0 |
+| `crash` | AI process aborts | 100/100 | 0 / 0 | 238 / 443 | - | 39.1% | 0 |
+| `hang` | AI stops answering | 100/100 | 0 / 0 | 338 / 447 | - | 38.9% | 0 |
+| `nan` | 20 ticks of NaN output | 100/100 | 0 / 0 | 219 / 460 | - | 38.9% | 0 |
+| `slow` | 20 ticks 600 us over budget | 100/100 | 0 / 0 | 219 / 597 | - | 38.8% | 0 |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 948 / 3878 | 1148 / 4078 | rollback 100 | 55.8% | 0 |
+| `v4_heavy` | update: model too slow | 100/100 | 0 / 0 | 200 / 308 | rollback 100 | 39.0% | 0 |
+| `corrupt` | update: damaged model file | 100/100 | refused | - | refused 100 | 38.6% | 0 |
+| `tampered` | update: weights edited, CRC fixed | 100/100 | refused | - | refused 100 | 38.9% | 0 |
+| `push` | external shove, 2.5 rad/s | 100/100 | 0 / 0 | 392 / 1184 | - | 363.6% | 0 |
+| `v2` | update: genuinely better model | 0/100 | - | - | promoted 100 | 38.1% | 0 |
 
 At four times that jitter (`-j 0.002`), the outcomes are the same: every bad
 update is rejected 100/100, v2 is promoted 100/100, and the robot never falls.
@@ -84,6 +89,10 @@ All of these are fields in `bs_guard_cfg_t`.
 Reproduce: `make campaign`, or `build/host/bs_campaign -n 100 -j 0.0005 --md`.
 
 ## Backstop vs. no guard vs. a watchdog
+
+> Measured with the earlier safe controller (before the red-team fix), and
+> not yet re-run with the current one; envelope percentages here use the
+> earlier, speed-and-tilt-only envelope.
 
 `make compare` (`bs_campaign -n 100 --compare --md`). The same trials, with the same seeds and injection times, run against three systems:
 

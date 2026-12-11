@@ -335,7 +335,8 @@ Worth stating in the submission:
   friction, sensor noise), the margin must absorb it. The region uses 90% of
   the motor's force for that reason.
 - **The safe controller only keeps the machine safe.** It does not do the
-  AI's job: while it is in charge, the robot stands still instead of
+  AI's job: while it is in charge, the robot returns to the middle of the
+  track and stands still instead of
   following the target.
 - **Outside disturbances can't be prevented.** A hard enough push can knock
   the robot outside the safe region. The guard can only hand control to the

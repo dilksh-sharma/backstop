@@ -3,7 +3,7 @@
  * formulas exactly; change both together.
  *
  * Task: track a moving position reference while balancing. The safe
- * controller only stands still, so whenever the robot is following the
+ * controller only returns to the middle and stands still, so whenever the robot is following the
  * reference you can see the AI is in control.
  *
  * SPDX-License-Identifier: Apache-2.0

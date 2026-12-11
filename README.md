@@ -29,7 +29,7 @@ Every claim maps to code you can read and output you can reproduce.
 | A 1 kHz loop driven by kernel timers, not sleeps | `main()` in [`src/guard/backstopd.c`](src/guard/backstopd.c): `timer_create` + `SIGEV_PULSE_INIT` for the tick and the deadline; `on_tick()`, `on_deadline()` | `cycle_interval_us` histogram in `/dev/backstop/stats` |
 | The AI is blocked until the guard releases it, one message per cycle | `io_devctl()` holds the doer's `devctl` reply; `reply_state()` releases it with `MsgReply`; client side in `main()` of [`src/doer/doer.c`](src/doer/doer.c) | `ai_latency_us` histogram; AI answer mean 6.7 µs on QNX |
 | A dead AI is detected by the kernel, with no heartbeat | `ChannelCreate(_NTO_CHF_DISCONNECT \| _NTO_CHF_UNBLOCK \| _NTO_CHF_FIXED_PRIORITY)` in `main()`; `io_close_ocb()`, `io_unblock()` | `DEAD` in `/dev/backstop/events` in the same cycle as `slay -s KILL doer` |
-| The four checks and the model probation | `bs_guard_decide()` in [`src/core/guard_core.c`](src/core/guard_core.c) | `reason_count` in `/dev/backstop/stats`; 518 checks in [`tests/test_core.c`](tests/test_core.c) (`make test`) |
+| The four checks and the model probation | `bs_guard_decide()` in [`src/core/guard_core.c`](src/core/guard_core.c) | `reason_count` in `/dev/backstop/stats`; 519 checks in [`tests/test_core.c`](tests/test_core.c) (`make test`) |
 | The safe region is computed, not hand-tuned | LQR + Lyapunov envelope in [`src/core/safe_ctl.c`](src/core/safe_ctl.c) | invariance checked from 300 boundary states on the nonlinear plant (`make test`) |
 | The guard supervises and restarts the AI | `supervisor_thread()`: `posix_spawn` with `secpol_posix_spawnattr_settypeid(…, "doer")` | restart times in [docs/qnx-results.md](docs/qnx-results.md) |
 | The plant is a separate process only the guard may command | [`src/plant/plantd.c`](src/plant/plantd.c): `name_attach`, `MsgReceive` | `bs_attack` result below |
@@ -37,6 +37,8 @@ Every claim maps to code you can read and output you can reproduce.
 | If the guard itself dies or hangs, the robot is still held | `main()` in [`src/plant/plantd.c`](src/plant/plantd.c): `TimerTimeout(… _NTO_TIMEOUT_RECEIVE …)`, `_PULSE_CODE_DISCONNECT`; respawn loop in [`scripts/backstop-start.sh`](scripts/backstop-start.sh) | `slay -s KILL backstopd` → `guard restarted: driver held robot 1025 ms` in `/dev/backstop/events` |
 | No input sequence gets an unsafe action past the guard | [`tools/bs_verify.c`](tools/bs_verify.c) explores every reachable state of `bs_guard_decide()` (the real code) under every per-tick input | `make verify`: 2,952 states, 76,752 transitions, 9 properties hold; it found a real bug, fixed in [`guard_core.c`](src/core/guard_core.c) ([below](#checked-exhaustively-not-just-tested)) |
 | Only models signed with the release key are loaded | Ed25519 / SHA-512 in [`src/core/ed25519.c`](src/core/ed25519.c) (every constant derived by [`tools/gen_crypto_consts.py`](tools/gen_crypto_consts.py)); `bs_model_verify()` in [`src/core/signing.c`](src/core/signing.c); `backstopd -K`; [`tools/bs_sign.c`](tools/bs_sign.c) | `load tampered.bsnn` → `model refused: bad signature` on QNX; RFC 8032 vectors + 200 random cross-checks against pyca/cryptography (`tools/check_ed25519.py`, run in CI) |
+| Even a malicious AI that knows the guard can't make it fall | [`src/core/adversary.c`](src/core/adversary.c): five white-box attacks; `fault evil…` in `/dev/backstop/ctl`; `bs_campaign --redteam` | QNX: every attack reaches exactly 100% of the envelope and no further; host: 1,000 attack trials, 0 falls ([docs/red-team.md](docs/red-team.md)). It found a real bug, fixed in [`safe_ctl.c`](src/core/safe_ctl.c) |
+| The guard keeps its 1 ms cycle when other programs hog the CPU | QNX priorities: guard 60, AI 40, rest 10; [`tools/bs_load.c`](tools/bs_load.c) | 8 threads above the AI on all 4 CPUs: AI starved for 20 s, guard cycle mean 1.001 ms, robot held, worst tilt 0.036 rad ([docs/timing-under-load.md](docs/timing-under-load.md)) |
 | Without Backstop the robot falls | [`tools/bs_campaign.c`](tools/bs_campaign.c) `--compare` | [Backstop vs. no guard vs. a watchdog](#backstop-vs-no-guard-vs-a-watchdog) below |
 
 ## Results
@@ -52,6 +54,12 @@ Measured on QNX 8.0 (x86_64 under QEMU); details in [docs/qnx-results.md](docs/q
 - Host fault campaign: 10 scenarios × 100 trials, clean and with injected
   system jitter. 2,000 trials: every bad update rejected, every good update
   promoted, zero falls ([docs/fault-campaign-host.md](docs/fault-campaign-host.md)).
+- Red team: a malicious AI that knows the guard's model attacks for 20 s.
+  1,000 trials, 0 falls; on QNX every attack is held at the edge of the
+  recoverable region ([docs/red-team.md](docs/red-team.md)).
+- Under CPU load: 8 spinning threads below the AI's priority change nothing
+  (all 21,194 answers on time); 8 above it starve the AI for 20 s and the
+  guard holds the robot on its 1 ms cycle ([docs/timing-under-load.md](docs/timing-under-load.md)).
 - Under the QNX security policy, a process with the AI's type gets 0 of 5
   attempts to bypass the guard: it can't reach the robot, write operator
   commands, read the guard's state, or create paths. Not even root's shell
@@ -76,8 +84,8 @@ the AI is silent, AI killed and restarted after 100 ms), and with
 
 With injected system jitter (`-j 0.0005`, the rate measured on QNX under
 QEMU) the totals are 300, 199 and **0**. A watchdog fixes hangs; only
-probation catches a bad model, and it is rolled back before it uses more than
-30% of the recoverable region. Full tables:
+probation catches a bad model, and it is rolled back before its motion uses
+more than 30% of the recoverable region. Full tables:
 [docs/fault-campaign-host.md](docs/fault-campaign-host.md#backstop-vs-no-guard-vs-a-watchdog).
 
 ## Who guards the guard?
@@ -204,6 +212,8 @@ system-caused misses are tolerated.
 | `policy/` | QNX security policy: `backstop.secpol` (hand-written) + `system.secpol` (base) |
 | `tools/bs_campaign.c` | Measured fault campaign; results in [docs/fault-campaign-host.md](docs/fault-campaign-host.md) |
 | `tools/bs_verify.c` | Exhaustive state-space check of the guard decision logic (`make verify`) |
+| `src/core/adversary.c` | Red team: a malicious AI that knows the guard's model ([docs/red-team.md](docs/red-team.md)) |
+| `tools/bs_load.c` | CPU load generator for the timing test ([docs/timing-under-load.md](docs/timing-under-load.md)) |
 | `src/web/bs_web.c`, `www/` | Dashboard server and page (runs on QNX or the host) |
 | `scripts/` | QEMU image build, deploy to target, start on target |
 | `docs/OVERVIEW.md` | Plain-language guide to the whole project |
@@ -218,12 +228,13 @@ system-caused misses are tolerated.
 
 ```sh
 make            # core library, simulator, tests
-make test       # 518 checks
+make test       # 519 checks
 make verify     # exhaustive check of the guard logic: every reachable state
 make sim        # full demo fault campaign, trace in build/host/trace.csv
 make campaign   # measured fault campaign -> markdown table
 make compare    # same trials with no guard, a watchdog, and Backstop
 make guard      # the guard itself dies: with and without the driver fallback
+build/host/bs_campaign -n 100 --redteam --md   # malicious AI that knows the guard
 make replay     # no build, no QNX: dashboard replays a run recorded on QNX 8.0
 make web        # dashboard on http://localhost:8080/ against a live simulation
 make models     # retrain models (python3 + numpy)
