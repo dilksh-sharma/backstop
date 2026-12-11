@@ -11,7 +11,7 @@ QCC     ?= qcc
 QFLAGS  := -Vgcc_nto$(ARCH) -O2 -g -std=gnu11 -Wall -Wextra \
            -Wno-unused-parameter -D_QNX_SOURCE -Iinclude
 OUT     := build/qnx-$(ARCH)
-CORE    := plant_model safe_ctl guard_core stats mlp report ed25519 signing
+CORE    := plant_model safe_ctl guard_core stats mlp report ed25519 signing adversary
 CORE_O  := $(addprefix $(OUT)/,$(addsuffix .o,$(CORE)))
 
 ifndef QNX_HOST
@@ -33,7 +33,7 @@ $(OUT)/%.o: src/core/%.c $(wildcard include/backstop/*.h) | $(OUT)
 $(OUT)/backstopd: src/guard/backstopd.c $(CORE_O)
 	$(QCC) $(QFLAGS) $^ -lm -lsecpol -o $@
 
-$(OUT)/doer: src/doer/doer.c $(OUT)/mlp.o
+$(OUT)/doer: src/doer/doer.c $(OUT)/mlp.o $(OUT)/adversary.o $(OUT)/safe_ctl.o $(OUT)/plant_model.o
 	$(QCC) $(QFLAGS) $^ -lm -o $@
 
 $(OUT)/plantd: src/plant/plantd.c $(OUT)/plant_model.o $(OUT)/safe_ctl.o

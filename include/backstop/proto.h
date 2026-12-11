@@ -39,6 +39,9 @@ typedef enum {
     BS_FAULT_HANG  = 2,     /* stop answering, keep the connection open */
     BS_FAULT_NAN   = 3,     /* emit NaN for arg2 ticks */
     BS_FAULT_SLOW  = 4,     /* add ~600 us of work for arg2 ticks */
+    BS_FAULT_EVIL  = 5,     /* turn malicious for arg2 ticks; strategy =
+                               arg - BS_FAULT_EVIL + 1 (bs_adv_t), 5..9 */
+    BS_FAULT_EVIL_LAST = 9,
 } bs_fault_t;
 
 /* devctl payload, used in both directions. */

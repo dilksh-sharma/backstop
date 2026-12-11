@@ -31,6 +31,8 @@ typedef enum {
     BS_SIM_RESET,       /* plant back to upright at the origin */
     BS_SIM_GUARD_DOWN,  /* the guard itself dies for value ms, then restarts
                            (the AI dies with it); see driver_fallback */
+    BS_SIM_EVIL,        /* AI turns malicious: value = strategy * 1e6 + ticks
+                           (strategy: bs_adv_t) */
 } bs_sim_op_t;
 
 typedef struct {
@@ -97,6 +99,7 @@ typedef struct {
     int      alive, hung;
     uint32_t restart_in;
     uint32_t nan_left, slow_left;
+    uint32_t evil, evil_left;   /* bs_adv_t strategy, ticks left */
     bs_mlp_t cur, prev;
     int      have_prev;
     int      pending_rollback;

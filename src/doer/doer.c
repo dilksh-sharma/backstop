@@ -23,6 +23,8 @@
 #include <sys/syspage.h>
 
 #include "backstop/mlp.h"
+#include "backstop/adversary.h"
+#include "backstop/safe_ctl.h"
 #include "backstop/policy.h"
 #include "backstop/proto.h"
 
@@ -67,7 +69,11 @@ int main(int argc, char **argv)
     st.tick = BS_TICK_HELLO;
     st.model_id = cur.id;
 
-    uint32_t nan_left = 0, slow_left = 0;
+    uint32_t nan_left = 0, slow_left = 0, evil_left = 0;
+    bs_adv_t evil = BS_ADV_NONE;
+    /* Red team only: a malicious AI that knows the guard's model. */
+    bs_safe_t adv_model;
+    int have_adv_model = bs_safe_init(&adv_model, &BS_PLANT_DEFAULT, &BS_SAFE_DEFAULT) == 0;
 
     for (;;) {
         int rc = devctl(fd, DCMD_BACKSTOP_STEP, &st, sizeof st, NULL);
@@ -103,7 +109,12 @@ int main(int argc, char **argv)
             case BS_FAULT_HANG:  for (;;) pause();
             case BS_FAULT_NAN:   nan_left = st.arg2; break;
             case BS_FAULT_SLOW:  slow_left = st.arg2; break;
-            default: break;
+            default:
+                if (st.arg >= BS_FAULT_EVIL && st.arg <= BS_FAULT_EVIL_LAST && have_adv_model) {
+                    evil = (bs_adv_t)(st.arg - BS_FAULT_EVIL + BS_ADV_EDGE);
+                    evil_left = st.arg2;
+                }
+                break;
             }
             break;
         default:
@@ -113,6 +124,7 @@ int main(int argc, char **argv)
         double f[BS_MLP_IN];
         bs_policy_features(st.s, st.state_tick, f);
         double u = bs_mlp_eval(&cur, f);
+        if (evil_left) { evil_left--; u = bs_adv_action(&adv_model, evil, st.s, st.state_tick); }
         if (slow_left) { slow_left--; burn_us(600.0); }
         if (nan_left)  { nan_left--;  u = NAN; }
 

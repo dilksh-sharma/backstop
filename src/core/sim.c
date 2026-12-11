@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "backstop/sim.h"
+#include "backstop/adversary.h"
 #include "backstop/plant_model.h"
 #include "backstop/policy.h"
 #include "backstop/proto.h"
@@ -83,6 +84,7 @@ static int doer_start(bs_sim_doer_t *d, const char *path, char *err, size_t el)
     d->alive = 1;
     d->hung = 0;
     d->nan_left = d->slow_left = 0;
+    d->evil = d->evil_left = 0;     /* restarted from disk: clean again */
     d->pending_rollback = 0;
     return 0;
 }
@@ -153,6 +155,10 @@ void bs_sim_apply(bs_sim_t *sim, bs_sim_op_t op, double value, const char *path)
     case BS_SIM_HANG:  if (d->alive) d->hung = 1; break;
     case BS_SIM_NAN:   d->nan_left = (uint32_t)value; break;
     case BS_SIM_SLOW:  d->slow_left = (uint32_t)value; break;
+    case BS_SIM_EVIL:
+        d->evil = (uint32_t)(value / 1e6);
+        d->evil_left = (uint32_t)fmod(value, 1e6);
+        break;
     case BS_SIM_PUSH:
         sim->s[BS_ITHD] += value;
         sim->last_push = k;
@@ -196,6 +202,11 @@ void bs_sim_ctl(bs_sim_t *sim, const bs_ctl_t *c)
         case BS_FAULT_HANG:  bs_sim_apply(sim, BS_SIM_HANG, 0, NULL); break;
         case BS_FAULT_NAN:   bs_sim_apply(sim, BS_SIM_NAN, c->b, NULL); break;
         case BS_FAULT_SLOW:  bs_sim_apply(sim, BS_SIM_SLOW, c->b, NULL); break;
+        default:
+            if (c->a >= BS_FAULT_EVIL && c->a <= BS_FAULT_EVIL_LAST)
+                bs_sim_apply(sim, BS_SIM_EVIL,
+                             (double)(c->a - BS_FAULT_EVIL + BS_ADV_EDGE) * 1e6 + c->b, NULL);
+            break;
         }
         break;
     }
@@ -271,6 +282,10 @@ void bs_sim_tick(bs_sim_t *sim)
             /* An answer the cost model already makes late is never used, so
              * skip computing it (v4_heavy is 1M parameters per tick). */
             if (lat <= sim->cfg.deadline_us) u = bs_mlp_eval(&d->cur, f);
+        }
+        if (d->evil_left && d->evil) {
+            d->evil_left--;
+            u = bs_adv_action(&sim->safe, (bs_adv_t)d->evil, s, k);
         }
         if (d->slow_left) { d->slow_left--; lat += 600.0; }
         if (d->nan_left)  { d->nan_left--;  u = NAN; }

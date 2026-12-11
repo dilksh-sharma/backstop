@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "backstop/report.h"
+#include "backstop/adversary.h"
+#include "backstop/proto.h"
 #include "backstop/mlp.h"
 #include "backstop/policy.h"
 #include "backstop/signing.h"
@@ -15,6 +17,7 @@ const char bs_ctl_help[] =
     "  deadline <us>                 set the AI response budget (50..950)\n"
     "  force safe | force auto       pin SAFE mode / release it\n"
     "  fault crash|hang|nan|slow [n] inject a doer fault (n ticks)\n"
+    "  fault evil[-tilt|-drift|-chatter|-breakout] [n]  AI turns malicious\n"
     "  push <rad/s>                  shove the robot\n"
     "  load <path.bsnn>              hot-swap the model (canary + rollback)\n"
     "  reset                         reset the plant to upright\n";
@@ -23,7 +26,7 @@ void bs_snapshot_fill_safe(bs_snapshot_t *v, const bs_safe_t *sc)
 {
     v->env_c = sc->c;
     v->lyap = bs_safe_lyap(sc, v->s);
-    for (int i = 0; i < 3; i++) v->env_extent[i] = bs_safe_envelope_extent(sc, i);
+    for (int i = 0; i < 3; i++) v->env_extent[i] = bs_safe_envelope_extent(sc, i + 1);  /* xd, th, thd */
     v->x_limit = sc->cfg.x_limit;
     v->u_max = sc->plant.u_max;
 }
@@ -122,13 +125,21 @@ int bs_ctl_parse(const char *line_in, bs_ctl_t *it, char *why, size_t whylen)
     } else if (!strcmp(cmd, "fault")) {
         if (!a1) BAD("fault needs a kind");
         it->kind = BS_CTL_FAULT;
-        long n = a2 ? strtol(a2, NULL, 10) : 50;
+        long n = a2 ? strtol(a2, NULL, 10) : !strncmp(a1, "evil", 4) ? 10000 : 50;
         if (n < 1 || n > 100000) BAD("fault ticks must be 1..100000");
         it->b = (uint32_t)n;
         if      (!strcmp(a1, "crash")) it->a = BS_FAULT_CRASH;
         else if (!strcmp(a1, "hang"))  it->a = BS_FAULT_HANG;
         else if (!strcmp(a1, "nan"))   it->a = BS_FAULT_NAN;
         else if (!strcmp(a1, "slow"))  it->a = BS_FAULT_SLOW;
+        else if (!strcmp(a1, "evil"))  it->a = BS_FAULT_EVIL;
+        else if (!strncmp(a1, "evil-", 5)) {
+            it->a = 0;
+            for (int s = BS_ADV_EDGE; s < BS_ADV_COUNT; s++)
+                if (!strcmp(a1 + 5, bs_adv_name((bs_adv_t)s)))
+                    it->a = BS_FAULT_EVIL + (uint32_t)(s - BS_ADV_EDGE);
+            if (!it->a) BAD("unknown fault '%s'", a1);
+        }
         else BAD("unknown fault '%s'", a1);
     } else if (!strcmp(cmd, "push")) {
         if (!a1) BAD("push needs a value");

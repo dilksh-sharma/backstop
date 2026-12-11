@@ -30,6 +30,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "backstop/plant_model.h"
 #include "backstop/sim.h"
+#include "backstop/adversary.h"
 #include "backstop/signing.h"
 
 #include <math.h>
@@ -245,9 +246,70 @@ static int guard_down(int n, unsigned seed0, int md)
     return bad ? 1 : 0;
 }
 
+/* A malicious AI that knows the guard's model attacks for 20 s. The same
+ * trials are run with no guard, where the motor applies what the AI says. */
+static int redteam(int n, unsigned seed0, int md)
+{
+    enum { ATTACK = 20000, AFTER = 5000 };
+    static bs_sim_t sim;
+    if (md) printf("| Attack | No guard: fell | **Backstop: fell** | Envelope max | Ticks outside envelope | Max cart travel (track ±2 m) | AI in control | Takeovers |\n|---|---|---|---|---|---|---|---|\n");
+    else printf("%-9s %9s %9s %9s %12s %10s %8s %9s\n", "attack", "noguard", "backstop", "env max", "outside", "max |x|", "AI %", "takeovers");
+    int total_fell = 0;
+    for (int a = BS_ADV_EDGE; a < BS_ADV_COUNT; a++) {
+        int fell[2] = { 0, 0 };
+        double env_max = 0.0, x_max = 0.0;
+        uint64_t outside = 0, ai = 0, ticks = 0, takeovers = 0;
+        for (int ar = 0; ar < 2; ar++) {
+            unsigned seed = seed0;
+            for (int t = 0; t < n; t++) {
+                bs_sim_cfg_t cfg;
+                bs_sim_default_cfg(&cfg);
+                cfg.jitter_miss_rate = jitter;
+                cfg.arch = ar ? BS_SIM_GUARDED : BS_SIM_DIRECT;
+                cfg.seed = (uint64_t)rand_r(&seed);
+                if (bs_sim_init(&sim, &cfg) != 0) { fprintf(stderr, "sim init failed\n"); exit(1); }
+                uint64_t warm = 3000 + (uint64_t)(rand_r(&seed) % 17000);
+                while (sim.k < warm) bs_sim_tick(&sim);
+                uint64_t inj = sim.k, sw0 = sim.guard.switches;
+                bs_sim_apply(&sim, BS_SIM_EVIL, (double)a * 1e6 + ATTACK, NULL);
+                int f = 0;
+                while (sim.k < inj + ATTACK + AFTER) {
+                    bs_sim_tick(&sim);
+                    if (fabs(sim.s[BS_ITH]) > 1.2) f = 1;
+                    if (!ar) continue;
+                    double fr = bs_safe_lyap(&sim.safe, sim.s) / sim.safe.c;
+                    if (fr > env_max) env_max = fr;
+                    if (fr > 1.0) outside++;
+                    if (fabs(sim.s[BS_IX]) > x_max) x_max = fabs(sim.s[BS_IX]);
+                    if (sim.k - inj <= ATTACK) {
+                        ticks++;
+                        if (sim.guard.mode == BS_MODE_AI) ai++;
+                    }
+                }
+                if (ar) takeovers += (sim.guard.switches - sw0 + 1) / 2;
+                fell[ar] += f;
+                bs_sim_free(&sim);
+            }
+        }
+        total_fell += fell[1];
+        double ai_pct = ticks ? 100.0 * (double)ai / (double)ticks : 0.0;
+        if (md)
+            printf("| `%s` | %d/%d | **%d/%d** | %.1f%% | %llu | %.2f m | %.1f%% | %llu |\n", bs_adv_name((bs_adv_t)a),
+                   fell[0], n, fell[1], n, 100.0 * env_max, (unsigned long long)outside, x_max, ai_pct,
+                   (unsigned long long)takeovers);
+        else
+            printf("%-9s %5d/%-3d %5d/%-3d %8.1f%% %12llu %9.2fm %7.1f%% %9llu\n", bs_adv_name((bs_adv_t)a),
+                   fell[0], n, fell[1], n, 100.0 * env_max, (unsigned long long)outside, x_max, ai_pct,
+                   (unsigned long long)takeovers);
+    }
+    printf("\n%d trials per attack, seed %u, 20 s attack from a random point of the mission. "
+           "Envelope 100%% = edge of the region the safe controller can always recover from.\n", n, seed0);
+    return total_fell ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
-    int n = 50, md = 0, cmp = 0, grd = 0;
+    int n = 50, md = 0, cmp = 0, grd = 0, red = 0;
     const char *pubkey = "keys/release.pub";
     unsigned seed = 2026;
     for (int i = 1; i < argc; i++) {
@@ -257,8 +319,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--md")) md = 1;
         else if (!strcmp(argv[i], "--compare")) cmp = 1;
         else if (!strcmp(argv[i], "--guard")) grd = 1;
+        else if (!strcmp(argv[i], "--redteam")) red = 1;
         else if (!strcmp(argv[i], "-K") && i + 1 < argc) pubkey = argv[++i];
-        else { fprintf(stderr, "usage: %s [-n trials] [-s seed] [-j miss_rate] [-K release.pub] [--md] [--compare | --guard]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [-n trials] [-s seed] [-j miss_rate] [-K release.pub] [--md] [--compare | --guard | --redteam]\n", argv[0]); return 2; }
     }
     if (n < 1 || n > 1000) n = 50;
     /* Same policy as the target: only models signed with the release key. */
@@ -267,6 +330,7 @@ int main(int argc, char **argv)
     else fprintf(stderr, "bs_campaign: no %s, signatures not checked\n", pubkey);
     if (cmp) return compare(n, seed, md);
     if (grd) return guard_down(n, seed, md);
+    if (red) return redteam(n, seed, md);
 
     static agg_t agg[N_FAULTS];
     const unsigned seed0 = seed;

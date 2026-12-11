@@ -18,7 +18,7 @@ CFLAGS  += -std=c11 -Wall -Wextra -Wshadow -Wno-unused-parameter -Iinclude
 LDLIBS  += -lm
 
 BUILD   := build/host
-CORE    := plant_model safe_ctl guard_core stats mlp report sim ed25519 signing
+CORE    := plant_model safe_ctl guard_core stats mlp report sim ed25519 signing adversary
 CORE_O  := $(addprefix $(BUILD)/,$(addsuffix .o,$(CORE)))
 
 .PHONY: all test sim web campaign compare guard verify replay qnx models policy clean
