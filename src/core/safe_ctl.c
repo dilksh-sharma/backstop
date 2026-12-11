@@ -5,7 +5,7 @@
 #include <string.h>
 
 const bs_safe_cfg_t BS_SAFE_DEFAULT = {
-    .q = { 1.0, 20.0, 1.0 },
+    .q = { 0.2, 1.0, 20.0, 1.0 },
     .r = 0.5,
     .margin = 0.9,
     .x_limit = 2.0,
@@ -15,9 +15,7 @@ const bs_safe_cfg_t BS_SAFE_DEFAULT = {
 
 static void z_of(const double s[BS_NX], double z[N])
 {
-    z[0] = s[BS_IXD];
-    z[1] = s[BS_ITH];
-    z[2] = s[BS_ITHD];
+    for (int i = 0; i < N; i++) z[i] = s[i];
 }
 
 /* C = A * B for N x N */
@@ -33,22 +31,28 @@ static void mm(double C[N][N], double A[N][N], double B[N][N])
     memcpy(C, t, sizeof t);
 }
 
-static int inv3(double R[N][N], double A[N][N])
+/* R = A^-1 by Gauss-Jordan with partial pivoting. */
+static int invN(double R[N][N], double A[N][N])
 {
-    double det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1])
-               - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0])
-               + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
-    if (!(fabs(det) > 1e-300)) return -1;
-    double id = 1.0 / det;
-    R[0][0] =  (A[1][1] * A[2][2] - A[1][2] * A[2][1]) * id;
-    R[0][1] = -(A[0][1] * A[2][2] - A[0][2] * A[2][1]) * id;
-    R[0][2] =  (A[0][1] * A[1][2] - A[0][2] * A[1][1]) * id;
-    R[1][0] = -(A[1][0] * A[2][2] - A[1][2] * A[2][0]) * id;
-    R[1][1] =  (A[0][0] * A[2][2] - A[0][2] * A[2][0]) * id;
-    R[1][2] = -(A[0][0] * A[1][2] - A[0][2] * A[1][0]) * id;
-    R[2][0] =  (A[1][0] * A[2][1] - A[1][1] * A[2][0]) * id;
-    R[2][1] = -(A[0][0] * A[2][1] - A[0][1] * A[2][0]) * id;
-    R[2][2] =  (A[0][0] * A[1][1] - A[0][1] * A[1][0]) * id;
+    double M[N][2 * N];
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) { M[i][j] = A[i][j]; M[i][N + j] = i == j; }
+    for (int c = 0; c < N; c++) {
+        int piv = c;
+        for (int r = c + 1; r < N; r++) if (fabs(M[r][c]) > fabs(M[piv][c])) piv = r;
+        if (!(fabs(M[piv][c]) > 1e-300)) return -1;
+        if (piv != c)
+            for (int j = 0; j < 2 * N; j++) { double t = M[c][j]; M[c][j] = M[piv][j]; M[piv][j] = t; }
+        double d = M[c][c];
+        for (int j = 0; j < 2 * N; j++) M[c][j] /= d;
+        for (int r = 0; r < N; r++) {
+            if (r == c) continue;
+            double f = M[r][c];
+            for (int j = 0; j < 2 * N; j++) M[r][j] -= f * M[c][j];
+        }
+    }
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) R[i][j] = M[i][N + j];
     return 0;
 }
 
@@ -110,10 +114,9 @@ int bs_safe_init(bs_safe_t *sc, const bs_plant_params_t *p,
     sc->cfg = *cfg;
 
     bs_plant_linearize(p, A4, B4);
-    /* Drop x (index 0): it never feeds back into the dynamics. */
     for (int i = 0; i < N; i++) {
-        for (int j = 0; j < N; j++) Ac[i][j] = A4[i + 1][j + 1];
-        Bc[i] = B4[i + 1];
+        for (int j = 0; j < N; j++) Ac[i][j] = A4[i][j];
+        Bc[i] = B4[i];
     }
     discretize(Ac, Bc, BS_DT, A, B);
 
@@ -161,15 +164,18 @@ int bs_safe_init(bs_safe_t *sc, const bs_plant_params_t *p,
     gain(P, A, B, cfg->r, sc->K);
     memcpy(sc->P, P, sizeof P);
 
-    /* Largest c with max_{z'Pz<=c} |Kz| <= margin*u_max:
-     *   max |Kz| over the ellipse = sqrt(c * K P^-1 K')               */
+    /* Largest c with, everywhere in the ellipse,
+     *   |Kz| <= margin*u_max :  max |Kz| = sqrt(c * K P^-1 K')
+     *   |x|  <= x_limit      :  max |x|  = sqrt(c * (P^-1)_00)          */
     double Pi[N][N];
-    if (inv3(Pi, P) != 0) return -1;
+    if (invN(Pi, P) != 0) return -1;
     double kpk = 0.0;
     for (int i = 0; i < N; i++)
         for (int j = 0; j < N; j++) kpk += sc->K[i] * Pi[i][j] * sc->K[j];
     double umax = cfg->margin * p->u_max;
-    sc->c = umax * umax / kpk;
+    double c_u = umax * umax / kpk;
+    double c_x = cfg->x_limit * cfg->x_limit / Pi[0][0];
+    sc->c = c_u < c_x ? c_u : c_x;
     return 0;
 }
 
@@ -192,6 +198,14 @@ double bs_safe_lyap(const bs_safe_t *sc, const double s[BS_NX])
     return v;
 }
 
+double bs_safe_lyap_motion(const bs_safe_t *sc, const double s[BS_NX])
+{
+    double m[BS_NX];
+    memcpy(m, s, sizeof m);
+    m[BS_IX] = 0.0;
+    return bs_safe_lyap(sc, m);
+}
+
 int bs_safe_in_envelope(const bs_safe_t *sc, const double s[BS_NX])
 {
     for (int i = 0; i < BS_NX; i++)
@@ -205,6 +219,6 @@ double bs_safe_envelope_extent(const bs_safe_t *sc, int zi)
     double Pi[N][N], P[N][N];
     if (zi < 0 || zi >= N) return 0.0;
     memcpy(P, sc->P, sizeof P);
-    if (inv3(Pi, P) != 0) return 0.0;
+    if (invN(Pi, P) != 0) return 0.0;
     return sqrt(sc->c * Pi[zi][zi]);
 }

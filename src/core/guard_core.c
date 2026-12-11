@@ -110,7 +110,7 @@ bs_decision_t bs_guard_decide(bs_guard_t *g, uint64_t tick,
         if (!bs_safe_in_envelope(g->safe, s1)) {
             r = BS_R_ENVELOPE;
         } else if (g->phase == BS_MODEL_CANARY && p->model_id == g->candidate_id &&
-                   bs_safe_lyap(g->safe, s1) > g->cfg.canary_env_frac * g->safe->c) {
+                   bs_safe_lyap_motion(g->safe, s1) > g->cfg.canary_env_frac * g->safe->c) {
             /* A model on probation gets a tighter envelope: good models stay
              * far inside it, while a subtly wrong one drifts out of it long
              * before it could reach the real edge. */

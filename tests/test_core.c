@@ -38,7 +38,7 @@ static void test_safe_controller(void)
 {
     puts("safe controller and envelope");
     CHECK(SAFE.c > 0);
-    CHECK(SAFE.K[1] < 0);   /* lean +theta -> push +x (u = -K z) */
+    CHECK(SAFE.K[2] < 0);   /* lean +theta -> push +x (u = -K z) */
     CHECK(bs_safe_in_envelope(&SAFE, S0));
 
     double far[BS_NX] = { 0, 0, 1.0, 0 };
@@ -48,21 +48,25 @@ static void test_safe_controller(void)
     double nan_state[BS_NX] = { 0, NAN, 0, 0 };
     CHECK(!bs_safe_in_envelope(&SAFE, nan_state));
 
-    /* Invariance on the nonlinear plant from boundary states. */
+    /* Invariance on the nonlinear plant from boundary states, in all four
+     * dimensions: the safe controller never leaves the envelope, never runs
+     * off the track, and brings the robot to rest in the middle. */
     srand(42);
-    int escaped = 0, unrecovered = 0;
+    int escaped = 0, off_end = 0, unrecovered = 0;
     for (int n = 0; n < 300; n++) {
         double s[BS_NX] = { 0 };
-        for (int i = 1; i < BS_NX; i++) s[i] = rand() / (double)RAND_MAX * 2 - 1;
+        for (int i = 0; i < BS_NX; i++) s[i] = rand() / (double)RAND_MAX * 2 - 1;
         double k = sqrt(SAFE.c * 0.999 / bs_safe_lyap(&SAFE, s));
-        for (int i = 1; i < BS_NX; i++) s[i] *= k;
-        for (int t = 0; t < 8000; t++) {
+        for (int i = 0; i < BS_NX; i++) s[i] *= k;
+        for (int t = 0; t < 30000; t++) {
             bs_plant_step(&BS_PLANT_DEFAULT, s, bs_safe_action(&SAFE, s), BS_DT);
             if (bs_safe_lyap(&SAFE, s) > SAFE.c) escaped++;
+            if (fabs(s[BS_IX]) > SAFE.cfg.x_limit) off_end++;
         }
-        if (fabs(s[BS_ITH]) > 1e-3 || fabs(s[BS_IXD]) > 1e-2) unrecovered++;
+        if (fabs(s[BS_ITH]) > 1e-3 || fabs(s[BS_IXD]) > 1e-2 || fabs(s[BS_IX]) > 0.05) unrecovered++;
     }
     CHECK(escaped == 0);
+    CHECK(off_end == 0);
     CHECK(unrecovered == 0);
 }
 
@@ -120,7 +124,7 @@ static void test_reasons(void)
 
     /* near the envelope edge leaning forward, pushing the wrong way */
     double edge[BS_NX] = { 0, 0, 0, 0 };
-    edge[BS_ITH] = 0.98 * bs_safe_envelope_extent(&SAFE, 1);
+    edge[BS_ITH] = 0.98 * bs_safe_envelope_extent(&SAFE, BS_ITH);
     double u_bad = -SAFE.plant.u_max;
     p = good(u_bad, 1);
     CHECK(bs_guard_decide(&g, 5, edge, &p).reason == BS_R_ENVELOPE);

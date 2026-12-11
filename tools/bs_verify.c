@@ -101,7 +101,7 @@ static int classify(const double s[BS_NX], double u)
     memcpy(s1, s, sizeof s1);
     bs_plant_step(&SAFE.plant, s1, u, BS_DT);
     if (!bs_safe_in_envelope(&SAFE, s1)) return U_OUT;
-    if (bs_safe_lyap(&SAFE, s1) > CFG.canary_env_frac * SAFE.c) return U_MID;
+    if (bs_safe_lyap_motion(&SAFE, s1) > CFG.canary_env_frac * SAFE.c) return U_MID;
     return U_BAND;
 }
 
