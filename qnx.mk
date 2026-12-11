@@ -19,7 +19,7 @@ $(error QNX_HOST is not set: source qnxsdp-env.sh from your QNX SDP 8.0 install)
 endif
 
 .PHONY: all
-all: $(OUT)/backstopd $(OUT)/doer $(OUT)/plantd $(OUT)/bs_web $(OUT)/bs_attack
+all: $(OUT)/backstopd $(OUT)/doer $(OUT)/plantd $(OUT)/bs_web $(OUT)/bs_attack $(OUT)/bs_load
 
 $(OUT)/bs_attack: tools/bs_attack.c
 	$(QCC) $(QFLAGS) $^ -o $@
@@ -41,3 +41,6 @@ $(OUT)/plantd: src/plant/plantd.c $(OUT)/plant_model.o $(OUT)/safe_ctl.o
 
 $(OUT):
 	mkdir -p $@
+
+$(OUT)/bs_load: tools/bs_load.c
+	$(QCC) $(QFLAGS) $^ -o $@
