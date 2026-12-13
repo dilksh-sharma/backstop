@@ -67,7 +67,7 @@ Measured on QNX 8.0 (x86_64 under QEMU); details in [docs/qnx-results.md](docs/q
 
 ## Backstop vs. no guard vs. a watchdog
 
-Is the guard doing the work? `make compare` runs the same 900 trials (9
+Is the guard doing the work? `make compare` runs the same 1,000 trials (10
 faults × 100, same seeds, same injection moments) three times: with **no
 guard** (the motor applies whatever the AI sends and holds the last command
 when it goes quiet), with a **standard 100 ms watchdog** (motor stops while
@@ -79,8 +79,8 @@ the AI is silent, AI killed and restarted after 100 ms), and with
 | AI hangs | 100/100 | 0/100 | **0/100** |
 | Update: model missing gyro input | 100/100 | 100/100 | **0/100** |
 | Update: model too slow | 100/100 | 100/100 | **0/100** |
-| Crash, NaN burst, slow burst, shove, corrupt file, good update | 0/600 | 0/600 | **0/600** |
-| **Total** | **300/900** | **200/900** | **0/900** |
+| Crash, NaN burst, slow burst, shove, corrupt file, tampered file, good update | 0/700 | 0/700 | **0/700** |
+| **Total** | **300/1000** | **200/1000** | **0/1000** |
 
 With injected system jitter (`-j 0.0005`, the rate measured on QNX under
 QEMU) the totals are 300, 199 and **0**. A watchdog fixes hangs; only

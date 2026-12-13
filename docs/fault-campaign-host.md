@@ -60,12 +60,12 @@ update is rejected 100/100, v2 is promoted 100/100, and the robot never falls.
 - **2,000 trials, zero falls.**
 - **Process faults** (crash, hang, NaN, slow) are caught in the same 1 ms
   cycle every time.
-- **The broken update (v3)** is caught before it uses more than 30% of the
-  recoverable region. A model on probation must stay inside that tighter
+- **The broken update (v3)** is caught before its motion uses more than 30%
+  of the recoverable region. A model on probation must stay inside that tighter
   limit, so a subtly wrong model is rejected long before it gets near the
   real edge.
 - **Push**: the shove alone throws the robot *outside* the recoverable region
-  (up to 267%). The safe controller still brings it back every time. This
+  (up to 364%). The safe controller still brings it back every time. This
   row tests the controller's margin rather than the guard.
 
 ## How probation is tuned, and why
@@ -90,10 +90,6 @@ Reproduce: `make campaign`, or `build/host/bs_campaign -n 100 -j 0.0005 --md`.
 
 ## Backstop vs. no guard vs. a watchdog
 
-> Measured with the earlier safe controller (before the red-team fix), and
-> not yet re-run with the current one; envelope percentages here use the
-> earlier, speed-and-tilt-only envelope.
-
 `make compare` (`bs_campaign -n 100 --compare --md`). The same trials, with the same seeds and injection times, run against three systems:
 
 - **No guard**: the motor driver applies whatever the AI sends, clamped to the motor limit; when no usable answer arrives (dead, hung, late, NaN) it holds the last command. A crashed AI is restarted; a hung one is not noticed. Updates go live at once.
@@ -104,16 +100,17 @@ Reproduce: `make campaign`, or `build/host/bs_campaign -n 100 -j 0.0005 --md`.
 
 | Fault | What | No guard: fell | Watchdog: fell | **Backstop: fell** | Envelope max (no guard / watchdog / Backstop) |
 |---|---|---|---|---|---|
-| `crash` | AI process aborts | 0/100 | 0/100 | **0/100** | 15% / 15% / 16% |
-| `hang` | AI stops answering | 100/100 | 0/100 | **0/100** | >999% / 29% / 16% |
-| `nan` | 20 ticks of NaN output | 0/100 | 0/100 | **0/100** | 15% / 15% / 16% |
-| `slow` | 20 ticks 600 us over budget | 0/100 | 0/100 | **0/100** | 15% / 15% / 16% |
-| `v3_nogyro` | update: model missing gyro input | 100/100 | 100/100 | **0/100** | >999% / >999% / 30% |
-| `v4_heavy` | update: model too slow | 100/100 | 100/100 | **0/100** | >999% / >999% / 16% |
-| `corrupt` | update: damaged model file | 0/100 | 0/100 | **0/100** | 15% / 15% / 15% |
-| `push` | external shove, 2.5 rad/s | 0/100 | 0/100 | **0/100** | 267% / 267% / 267% |
-| `v2` | update: genuinely better model | 0/100 | 0/100 | **0/100** | 18% / 18% / 18% |
-| **Total** | | 300/900 | 200/900 | **0/900** | |
+| `crash` | AI process aborts | 0/100 | 0/100 | **0/100** | 38% / 38% / 38% |
+| `hang` | AI stops answering | 100/100 | 0/100 | **0/100** | >999% / 38% / 38% |
+| `nan` | 20 ticks of NaN output | 0/100 | 0/100 | **0/100** | 38% / 38% / 38% |
+| `slow` | 20 ticks 600 us over budget | 0/100 | 0/100 | **0/100** | 38% / 38% / 38% |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 100/100 | **0/100** | >999% / >999% / 54% |
+| `v4_heavy` | update: model too slow | 100/100 | 100/100 | **0/100** | >999% / >999% / 38% |
+| `corrupt` | update: damaged model file | 0/100 | 0/100 | **0/100** | 38% / 38% / 38% |
+| `tampered` | update: weights edited, CRC fixed | 0/100 | 0/100 | **0/100** | 38% / 38% / 38% |
+| `push` | external shove, 2.5 rad/s | 0/100 | 0/100 | **0/100** | 364% / 364% / 364% |
+| `v2` | update: genuinely better model | 0/100 | 0/100 | **0/100** | 35% / 35% / 35% |
+| **Total** | | 300/1000 | 200/1000 | **0/1000** | |
 
 100 trials per fault and per architecture, seed 2026; all three architectures see the same trials. Fell = |tilt| > 1.2 rad. Envelope 100% = edge of the region the safe controller can always recover from.
 
@@ -121,16 +118,17 @@ Reproduce: `make campaign`, or `build/host/bs_campaign -n 100 -j 0.0005 --md`.
 
 | Fault | What | No guard: fell | Watchdog: fell | **Backstop: fell** | Envelope max (no guard / watchdog / Backstop) |
 |---|---|---|---|---|---|
-| `crash` | AI process aborts | 0/100 | 0/100 | **0/100** | 15% / 15% / 18% |
-| `hang` | AI stops answering | 100/100 | 0/100 | **0/100** | >999% / 29% / 19% |
-| `nan` | 20 ticks of NaN output | 0/100 | 0/100 | **0/100** | 15% / 15% / 18% |
-| `slow` | 20 ticks 600 us over budget | 0/100 | 0/100 | **0/100** | 15% / 15% / 18% |
-| `v3_nogyro` | update: model missing gyro input | 100/100 | 99/100 | **0/100** | >999% / >999% / 30% |
-| `v4_heavy` | update: model too slow | 100/100 | 100/100 | **0/100** | >999% / >999% / 18% |
-| `corrupt` | update: damaged model file | 0/100 | 0/100 | **0/100** | 15% / 15% / 17% |
-| `push` | external shove, 2.5 rad/s | 0/100 | 0/100 | **0/100** | 267% / 267% / 275% |
-| `v2` | update: genuinely better model | 0/100 | 0/100 | **0/100** | 18% / 18% / 24% |
-| **Total** | | 300/900 | 199/900 | **0/900** | |
+| `crash` | AI process aborts | 0/100 | 0/100 | **0/100** | 38% / 38% / 39% |
+| `hang` | AI stops answering | 100/100 | 0/100 | **0/100** | >999% / 38% / 39% |
+| `nan` | 20 ticks of NaN output | 0/100 | 0/100 | **0/100** | 38% / 38% / 39% |
+| `slow` | 20 ticks 600 us over budget | 0/100 | 0/100 | **0/100** | 38% / 38% / 39% |
+| `v3_nogyro` | update: model missing gyro input | 100/100 | 99/100 | **0/100** | >999% / >999% / 56% |
+| `v4_heavy` | update: model too slow | 100/100 | 100/100 | **0/100** | >999% / >999% / 39% |
+| `corrupt` | update: damaged model file | 0/100 | 0/100 | **0/100** | 38% / 38% / 39% |
+| `tampered` | update: weights edited, CRC fixed | 0/100 | 0/100 | **0/100** | 38% / 38% / 39% |
+| `push` | external shove, 2.5 rad/s | 0/100 | 0/100 | **0/100** | 364% / 364% / 364% |
+| `v2` | update: genuinely better model | 0/100 | 0/100 | **0/100** | 35% / 35% / 38% |
+| **Total** | | 300/1000 | 199/1000 | **0/1000** | |
 
 System jitter: 0.0500% of ticks miss the deadline through no fault of the AI.
 100 trials per fault and per architecture, seed 2026; all three architectures see the same trials. Fell = |tilt| > 1.2 rad. Envelope 100% = edge of the region the safe controller can always recover from.
