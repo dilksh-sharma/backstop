@@ -1,5 +1,18 @@
 # Backstop
 
+[![ci](https://github.com/dilksh-sharma/backstop/actions/workflows/ci.yml/badge.svg)](https://github.com/dilksh-sharma/backstop/actions/workflows/ci.yml)
+![QNX 8.0](https://img.shields.io/badge/QNX-8.0-0045BB)
+![Fault campaign: 0 falls in 2,000 trials](https://img.shields.io/badge/fault_campaign-0_falls_in_2%2C000-2ea043)
+![Red team: 0 falls in 1,000 attacks](https://img.shields.io/badge/red_team-0_falls_in_1%2C000-2ea043)
+![Exhaustive check: 2,952 states hold](https://img.shields.io/badge/exhaustive_check-2%2C952_states_hold-2ea043)
+![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache_2.0-5D6B7A)
+
+![The Backstop dashboard replaying a run recorded on QNX 8.0: the AI crashes, hangs, outputs NaN, the robot is shoved and the AI turns malicious; the guard takes over each time and the robot never falls.](docs/media/demo.gif)
+
+*Recorded on QNX 8.0, shown in real time: the AI crashes, hangs, outputs
+garbage, the robot is shoved, then the AI turns malicious. The guard covers
+every one and the robot never falls. [Replay the whole run in your browser.](https://dilksh-sharma.github.io/backstop/)*
+
 A runtime safety layer for AI-controlled machines on **QNX 8.0**. A neural
 network drives a robot; Backstop guarantees that a crash, hang, late answer or
 unsafe output from the network never reaches the actuators, and that a bad
