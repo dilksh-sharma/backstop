@@ -19,6 +19,16 @@ instead of a hypervisor.
 - **Codelab:** [docs/TUTORIAL.md](docs/TUTORIAL.md): hard deadlines on an untrusted process with QNX message passing.
 - **Category:** Robotics & Medical. **Target:** QNX SDP 8.0, x86_64 under QEMU. **Toolchain:** `qcc -Vgcc_ntox86_64`.
 
+## For judges
+
+| Criterion | Where to look |
+|---|---|
+| **Technological implementation** | Four C processes on QNX-native APIs: a 1 kHz guard driven by kernel timer pulses ([`backstopd.c`](src/guard/backstopd.c)), the AI held by an unreplied `devctl` until the guard releases it, death detected by `_NTO_CHF_DISCONNECT` with no heartbeat, a resource manager at `/dev/backstop/*`, and a secpol type that keeps the AI off the motor. Measured on QNX: [qnx-results](docs/qnx-results.md), [timing under CPU load](docs/timing-under-load.md), [security](docs/security.md). |
+| **Design** | `make -f qnx.mk` builds it and one command deploys and starts it on any QNX target over ssh (`scripts/deploy.sh`); a live dashboard with fault buttons; a guided demo replayable [in the browser](https://dilksh-sharma.github.io/backstop/); every number reproducible with one `make` target (`test`, `verify`, `campaign`, `compare`, `guard`). Limits are stated next to each result. |
+| **Potential impact** | Learned controllers are being shipped into robots faster than they can be certified. Backstop lets an uncertified AI run on a safety-relevant machine: a crash, hang, late answer, bad update or even a malicious model is caught within one 1 ms cycle. Without it, 300 of 1,000 trials fall; with it, 0 ([comparison](#backstop-vs-no-guard-vs-a-watchdog)). |
+| **Innovation & AI creativity** | The AI is treated as an adversary, not just a fault: a [red team](docs/red-team.md) that knows the guard found a real bug (cart driven 3.7 m on a 2 m track), now fixed. Model updates are Ed25519-signed and must pass a probation band before they take over. The guard's decision logic is [checked exhaustively](#checked-exhaustively-not-just-tested), not only tested; that also found a real bug. |
+| **Codelab** | [docs/TUTORIAL.md](docs/TUTORIAL.md): hard deadlines on an untrusted process with QNX message passing. |
+
 ## Where to look
 
 Every claim maps to code you can read and output you can reproduce.
