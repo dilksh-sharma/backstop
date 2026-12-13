@@ -14,6 +14,7 @@ type backstopd_t;           # the guard (trusted)
 type doer_t;                # the AI (untrusted)
 type plantd_t;              # the robot, or its driver
 type bs_web_t;              # the dashboard (operator interface)
+type slm_t;                 # System Launch and Monitor: starts and restarts the three services
 
 # The guard starts the AI with secpol_posix_spawnattr_settypeid(.., "doer", ..).
 derive_type backstopd_t doer doer_t;
@@ -51,6 +52,26 @@ allow bs_web_t self:ability {
     network/jailroot
 };
 allow bs_web_t backstopd_t:backstop { observe operate };
+
+# --- the launcher -----------------------------------------------------------
+# slm starts plantd, backstopd and bs_web with their types and restarts any
+# that dies. It may start those three types and nothing else; in particular
+# it cannot start a process as doer_t (only the guard can).
+allow_attach slm_t /dev/slm;
+allow slm_t self:ability {
+    spawn
+    prot_exec
+    child_newapp
+    settypeid:plantd_t,backstopd_t,bs_web_t
+    channel_connect:slogger_t,random_t,backstopd_t
+};
+# slm waits for /dev/backstop/stats to appear before it starts bs_web, and
+# probing it opens it: read-only, like any observer.
+allow slm_t backstopd_t:backstop observe;
+# The operator starts slm as slm_t (scripts/backstop-start.sh).
+allow user_root_t self:ability {
+    settypeid:slm_t
+};
 
 # --- the operator (root shell over ssh or on the console) -------------------
 allow { user_root_t console_t } backstopd_t:backstop { observe operate };

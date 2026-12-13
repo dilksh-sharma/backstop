@@ -1,6 +1,7 @@
 #!/bin/sh
 # Copy a QNX build of Backstop to a running target and start it.
 #
+#   source ~/qnxsdp/qnxsdp-env.sh       # for slm, copied from the SDP
 #   make qnx
 #   scripts/deploy.sh                    # the local QEMU VM from qemu-image.sh
 #   scripts/deploy.sh <host> [port]      # any QNX target reachable over ssh
@@ -30,6 +31,10 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/backstop/bin"
 cp "$BIN/backstopd" "$BIN/doer" "$BIN/plantd" "$BIN/bs_web" "$BIN/bs_attack" "$BIN/bs_load" "$STAGE/backstop/bin/"
+# The System Launch and Monitor from the SDP, if the image does not have it.
+if [ -n "${QNX_TARGET:-}" ] && [ -x "$QNX_TARGET/$ARCH/usr/sbin/slm" ]; then
+    cp "$QNX_TARGET/$ARCH/usr/sbin/slm" "$STAGE/backstop/bin/"
+fi
 cp -r "$HERE/models" "$HERE/www" "$HERE/scripts" "$STAGE/backstop/"
 # Public key only: the secret release key never leaves the build machine.
 mkdir -p "$STAGE/backstop/keys"
@@ -37,7 +42,7 @@ mkdir -p "$STAGE/backstop/keys"
 
 echo "Copying to root@$HOST:$ROOT"
 tar -C "$STAGE" -cf - backstop | $SSH "root@$HOST" \
-    "[ -f /tmp/backstop/respawn.pid ] && kill \$(cat /tmp/backstop/respawn.pid) 2>/dev/null; slay -f bs_web backstopd doer plantd 2>/dev/null; rm -rf $ROOT && mkdir -p $ROOT && cd $ROOT && tar -xf - && mv backstop/* . && rmdir backstop && chmod +x bin/* scripts/*.sh"
+    "[ -f /tmp/backstop/slm.pid ] && kill \$(cat /tmp/backstop/slm.pid) 2>/dev/null && sleep 1; slay -f bs_web backstopd doer plantd 2>/dev/null; rm -rf $ROOT && mkdir -p $ROOT && cd $ROOT && tar -xf - && mv backstop/* . && rmdir backstop && chmod +x bin/* scripts/*.sh"
 
 echo "Starting"
 $SSH "root@$HOST" "BACKSTOP_ROOT=$ROOT sh $ROOT/scripts/backstop-start.sh"
