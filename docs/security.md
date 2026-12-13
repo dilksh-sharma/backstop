@@ -57,6 +57,13 @@ the result with `secpolcompile` into `build/policy/full.bin`.
 | `doer_t` | the AI | connect to the guard and open `/dev/backstop/doer`, nothing else |
 | `plantd_t` | the robot | register `backstop_plant` |
 | `bs_web_t` | the dashboard | connect to the guard and the network; observe and operate |
+| `slm_t` | QNX's System Launch and Monitor | provide `/dev/slm`; start processes as `plantd_t`, `backstopd_t` or `bs_web_t` (not `doer_t`); observe the guard, to see that it is up |
+
+`slm` starts the three services with their types and restarts any that dies
+([`scripts/backstop-start.sh`](../scripts/backstop-start.sh)). Its rules were
+recorded with `secpolgenerate` on the `--open` image while each service was
+killed and restarted, then enforced: the attack result above was re-measured
+with slm in place.
 
 The guard starts the AI with
 `secpol_posix_spawnattr_settypeid(NULL, &attr, "doer", 0)`. The policy maps
