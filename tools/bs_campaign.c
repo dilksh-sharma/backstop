@@ -189,7 +189,7 @@ static int compare(int n, unsigned seed0, int md)
 }
 
 /* --guard: the guard process itself dies at a random moment and comes back
- * after down_ms (the respawn loop in backstop-start.sh). Same trials with and
+ * after down_ms (slm, configured by backstop-start.sh, restarts it). Same trials with and
  * without plantd's driver fallback. */
 static int guard_down(int n, unsigned seed0, int md)
 {

@@ -108,24 +108,36 @@ demo (`/?demo`) ran end to end against the target.
 ## Who guards the guard
 
 The guard was killed and frozen on the target while the robot balanced
-(QNX 8.0, security policy enforced, `backstop-start.sh` respawn loop):
+(QNX 8.0, security policy enforced, services run by `slm`):
 
 ```
-# slay -s KILL backstopd
-plantd: tick 126264: commanding guard disconnected
-plantd: tick 126275: no command for 11 ms, driver fallback on
-plantd: tick 127289: guard back after 1025 ms, driver fallback off
-backstop-start: backstopd exited (137) ..., restarting
-backstopd: guard restarted: driver held robot 1025 ms
+# slay -s KILL backstopd        (three times, 3 s apart)
+plantd: tick 13261: commanding guard disconnected
+plantd: tick 13267: no command for 6 ms, driver fallback on
+plantd: tick 13271: guard back after 10 ms, driver fallback off
+slm: Component 'backstopd' (pid 868377) terminated by uncaught signal 9
+backstopd: guard restarted: driver held robot 10 ms
+...
+backstopd: guard restarted: driver held robot 11 ms
+backstopd: guard restarted: driver held robot 9 ms
 
 # slay -s STOP backstopd; sleep 2; slay -s CONT backstopd
-plantd: tick 131240: no command for 6 ms, driver fallback on
-plantd: tick 133253: guard back after 2019 ms, driver fallback off
-backstopd: guard stalled: driver held robot 2019 ms
+plantd: tick 22155: no command for 6 ms, driver fallback on
+plantd: tick 24170: guard back after 2021 ms, driver fallback off
+backstopd: guard stalled: driver held robot 2021 ms
 ```
 
-The robot stayed upright in both runs (tilt under 0.02 rad afterwards) and
-the AI was back in control within a second of the guard's return. The same
+slm restarts a component the moment it exits, so a killed guard is back in
+about 10 ms; the shell respawn loop this replaced took 1,025 ms (it slept
+1 s first). A frozen guard has not exited, so slm does nothing and the
+driver covers the whole stall. Killing `plantd` makes slm restart it and
+then the guard, which depends on it; killing `bs_web` restarts only
+`bs_web`. Under the enforced policy, `on -T doer_t bs_attack` still gets 0
+of 5 attempts.
+
+The robot stayed upright in every run: the largest tilt the guard recorded
+in the seconds after a kill or a freeze was 0.078 rad (a fall is 1.2 rad),
+and the AI was back in control within a second of the guard's return. The same
 mechanism caught a 6 ms vCPU stall of the guard at start-up. Silence is
 detected after 5 ms (`BS_PLANT_SILENCE_MS`); "no command for 11 ms" is the
 first timer wake-up after the kill under QEMU, and the plant applies every

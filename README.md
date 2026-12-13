@@ -57,7 +57,7 @@ Every claim maps to code you can read and output you can reproduce.
 | The guard supervises and restarts the AI | `supervisor_thread()`: `posix_spawn` with `secpol_posix_spawnattr_settypeid(…, "doer")` | restart times in [docs/qnx-results.md](docs/qnx-results.md) |
 | The plant is a separate process only the guard may command | [`src/plant/plantd.c`](src/plant/plantd.c): `name_attach`, `MsgReceive` | `bs_attack` result below |
 | A compromised AI can't go around the guard | `permitted()` in backstopd (`secpol_check_permission`); [`policy/backstop.secpol`](policy/backstop.secpol); [`tools/bs_attack.c`](tools/bs_attack.c) | `on -T doer_t bs_attack`: 0 of 5 attempts allowed ([docs/security.md](docs/security.md)) |
-| If the guard itself dies or hangs, the robot is still held | `main()` in [`src/plant/plantd.c`](src/plant/plantd.c): `TimerTimeout(… _NTO_TIMEOUT_RECEIVE …)`, `_PULSE_CODE_DISCONNECT`; respawn loop in [`scripts/backstop-start.sh`](scripts/backstop-start.sh) | `slay -s KILL backstopd` → `guard restarted: driver held robot 1025 ms` in `/dev/backstop/events` |
+| If the guard itself dies or hangs, the robot is still held | `main()` in [`src/plant/plantd.c`](src/plant/plantd.c): `TimerTimeout(… _NTO_TIMEOUT_RECEIVE …)`, `_PULSE_CODE_DISCONNECT`; QNX's System Launch and Monitor (`slm`) restarts the guard, configured by [`scripts/backstop-start.sh`](scripts/backstop-start.sh) | `slay -s KILL backstopd` → `guard restarted: driver held robot 10 ms` |
 | No input sequence gets an unsafe action past the guard | [`tools/bs_verify.c`](tools/bs_verify.c) explores every reachable state of `bs_guard_decide()` (the real code) under every per-tick input | `make verify`: 2,952 states, 76,752 transitions, 9 properties hold; it found a real bug, fixed in [`guard_core.c`](src/core/guard_core.c) ([below](#checked-exhaustively-not-just-tested)) |
 | Only models signed with the release key are loaded | Ed25519 / SHA-512 in [`src/core/ed25519.c`](src/core/ed25519.c) (every constant derived by [`tools/gen_crypto_consts.py`](tools/gen_crypto_consts.py)); `bs_model_verify()` in [`src/core/signing.c`](src/core/signing.c); `backstopd -K`; [`tools/bs_sign.c`](tools/bs_sign.c) | `load tampered.bsnn` → `model refused: bad signature` on QNX; RFC 8032 vectors + 200 random cross-checks against pyca/cryptography (`tools/check_ed25519.py`, run in CI) |
 | Even a malicious AI that knows the guard can't make it fall | [`src/core/adversary.c`](src/core/adversary.c): five white-box attacks; `fault evil…` in `/dev/backstop/ctl`; `bs_campaign --redteam` | QNX: every attack reaches exactly 100% of the envelope and no further; host: 1,000 attack trials, 0 falls ([docs/red-team.md](docs/red-team.md)). It found a real bug, fixed in [`safe_ctl.c`](src/core/safe_ctl.c) |
@@ -124,14 +124,17 @@ that is an ordinary process fault, and Backstop treats it like one:
 - **The kernel frees the motor.** When the dead guard's connection closes,
   the disconnect pulse releases the plant, so only the *restarted* guard can
   take over (`src/plant/plantd.c`).
-- **The guard comes back.** `backstop-start.sh` restarts `backstopd`, which
-  restarts the AI with the last trusted model and logs how long the driver
-  held the robot.
+- **The guard comes back.** QNX's System Launch and Monitor (`slm`) starts
+  plantd, the guard and the dashboard in order, each with its security type,
+  and restarts whichever dies ([`scripts/backstop-start.sh`](scripts/backstop-start.sh)).
+  slm itself runs as `slm_t`, which may start those three types and not the
+  AI's. The new guard restarts the AI with the last trusted model and logs
+  how long the driver held the robot.
 
 Measured on QNX 8.0 ([docs/qnx-results.md](docs/qnx-results.md#who-guards-the-guard)):
-`slay -s KILL backstopd` → driver held the robot for 1,025 ms until the new
-guard took over; `slay -s STOP` for 2 s → held 2,019 ms; robot upright both
-times. In simulation (`make guard`, 100 trials per row, guard killed at a
+`slay -s KILL backstopd`, three times → driver held the robot for 10, 11 and
+9 ms until slm's new guard took over (1,025 ms with the shell loop it
+replaced); `slay -s STOP` for 2 s → held 2,021 ms; robot upright every time. In simulation (`make guard`, 100 trials per row, guard killed at a
 random moment):
 
 | Guard down for | Motor holds last command: fell | **Driver fallback: fell** |
