@@ -1,7 +1,7 @@
 # Demo video plan (target 2:45, hard limit 3:00)
 
 The guided demo on the dashboard (button **Guided demo**, key **D**, or open
-`/?demo`) runs the whole fault sequence with captions in about 62 s. Record
+`/?demo`) runs the whole fault sequence with captions in about 73 s. Record
 it in one take against the **QNX target**, so the header chip reads
 `QNX 8.0`. Everything else in the video is built around that take.
 
@@ -14,7 +14,7 @@ it in one take against the **QNX target**, so the header chip reads
 | 0:40–1:42 | **Guided demo take** (62 s), full screen. Let the captions do the talking; voice only between steps. | Short lines matching the captions: "Crash: caught in the same cycle, restarted." "Hang: killed after 100 ms, never unsafe." "Garbage output: never reaches the motor." "A shove: the guard predicts the AI's next move is unsafe." "Now the interesting part: live model updates. A subtly broken model: on probation it must stay well inside the safe region. It doesn't, so it's rolled back. A corrupt file: refused. A tampered file with a perfect checksum: refused, it isn't signed by us. A model that's too slow: rolled back on its first late answer. A good model: promoted, and the robot never stopped." |
 | 1:42–2:10 | Terminal in the QEMU window: `uname -a` → `pidin \| grep -E "backstopd\|doer\|plantd"` → `slay -s KILL doer` → `slay -s KILL backstopd` (the guard itself) → `cat /dev/backstop/events` showing `guard restarted: driver held robot … ms` → `on -T doer_t bs_attack` (0 of 5 allowed) | "This is all native QNX: a resource manager the AI talks to, timer pulses for the deadline, and the kernel telling us the instant a process dies. Here I kill the AI by hand. And the guard itself: the motor driver notices within 5 ms and holds the robot until the guard is back. And with a QNX security policy, even a hacked AI can't go around the guard: it can't reach the motor, can't issue commands, can't even read the guard's state." |
 | 2:10–2:30 | The comparison table from `make compare` (README, *Backstop vs. no guard vs. a watchdog*): three columns of falls, Backstop's all zero | "Is the guard doing the work? Same faults, same moments, three systems. With no guard, a hung AI or a bad update drops the robot every time. A standard watchdog fixes hangs, but a bad model still drops it every time. With Backstop: zero falls. On QNX itself the AI answers in under 7 microseconds on average, against a 400 microsecond deadline." |
-| 2:30–2:50 | Slide: other uses (surgical robots, infusion pumps, drones, AGVs), then repo URL + Apache-2.0 | "The AI doesn't need to be trusted, and it doesn't need to be certified. Only the guard does, and its decision logic is about 450 lines of plain C. Backstop is open source under Apache 2.0." |
+| 2:30–2:50 | Slide: other uses (surgical robots, infusion pumps, drones, AGVs), then repo URL + Apache-2.0 | "The AI doesn't need to be trusted, and it doesn't need to be certified. Only the guard does, and its decision logic is about 500 lines of plain C. Backstop is open source under Apache 2.0." |
 
 ## Recording checklist
 

@@ -37,10 +37,33 @@ instead of a hypervisor.
 | Criterion | Where to look |
 |---|---|
 | **Technological implementation** | Four C processes on QNX-native APIs: a 1 kHz guard driven by kernel timer pulses ([`backstopd.c`](src/guard/backstopd.c)), the AI held by an unreplied `devctl` until the guard releases it, death detected by `_NTO_CHF_DISCONNECT` with no heartbeat, a resource manager at `/dev/backstop/*`, and a secpol type that keeps the AI off the motor. Measured on QNX: [qnx-results](docs/qnx-results.md), [timing under CPU load](docs/timing-under-load.md), [security](docs/security.md). |
-| **Design** | `make -f qnx.mk` builds it and one command deploys and starts it on any QNX target over ssh (`scripts/deploy.sh`); a live dashboard with fault buttons; a guided demo replayable [in the browser](https://dilksh-sharma.github.io/backstop/); every number reproducible with one `make` target (`test`, `verify`, `campaign`, `compare`, `guard`). Limits are stated next to each result. |
-| **Potential impact** | Learned controllers are being shipped into robots faster than they can be certified. Backstop lets an uncertified AI run on a safety-relevant machine: a crash, hang, late answer, bad update or even a malicious model is caught within one 1 ms cycle. Without it, 300 of 1,000 trials fall; with it, 0 ([comparison](#backstop-vs-no-guard-vs-a-watchdog)). |
+| **Design** | `make -f qnx.mk` builds it and one command deploys and starts it on any QNX target over ssh (`scripts/deploy.sh`); a live dashboard with fault buttons; a guided demo replayable [in the browser](https://dilksh-sharma.github.io/backstop/); every simulation result reproducible with one `make` target (`test`, `verify`, `campaign`, `compare`, `guard`). Limits are stated next to each result. |
+| **Potential impact** | Updating the AI in a fielded robot or medical device without betting the patient or the machine on it ([why this matters](#why-this-matters)). No unchecked AI action reaches the motor, and a bad or unsigned update is refused or rolled back. In the same 1,000 simulated trials the robot falls 300 times without a guard, 200 with a watchdog and 0 with Backstop ([comparison](#backstop-vs-no-guard-vs-a-watchdog)). |
 | **Innovation & AI creativity** | The AI is treated as an adversary, not just a fault: a [red team](docs/red-team.md) that knows the guard found a real bug (cart driven 3.7 m on a 2 m track), now fixed. Model updates are Ed25519-signed and must pass a probation band before they take over. The guard's decision logic is [checked exhaustively](#checked-exhaustively-not-just-tested), not only tested; that also found a real bug. |
 | **Codelab** | [docs/TUTORIAL.md](docs/TUTORIAL.md): hard deadlines on an untrusted process with QNX message passing. |
+
+## Why this matters
+
+A surgical robot, an infusion pump or a ventilator can benefit from a learned
+controller, and that controller will need updates after it ships. In the US,
+the FDA's [final guidance on predetermined change control plans](https://www.federalregister.gov/documents/2024/12/04/2024-28361/marketing-submission-recommendations-for-a-predetermined-change-control-plan-for-artificial)
+(December 2024) describes how a manufacturer can plan AI model changes in
+advance, with the methods to validate and implement them, instead of making a
+new submission for each one. Such a plan still needs an answer to "what
+happens on the device if the new model is wrong?".
+
+Backstop is one such answer: signed models only, probation inside a tighter
+limit, automatic rollback, and a fallback that takes over within one control
+cycle. The safety argument rests on the guard and the safe controller, which
+rarely change, and not on the network, which does.
+
+That argument needs a real-time OS underneath. The guard must run on time
+whatever the AI does (fixed priorities), must learn of the AI's death from the
+kernel and not from a timeout (disconnect pulses), and must be impossible to go
+around (process isolation and a security policy). QNX provides all three.
+
+Backstop is a prototype on a simulated balancing robot. It is not a medical
+device and is not certified for any use.
 
 ## Where to look
 
@@ -169,7 +192,7 @@ across 256 threshold settings (largest: 6,544 states). Counters are capped
 above their thresholds to keep the space finite. A 2-million-tick random
 walk checks that the capped guard decides exactly like the uncapped one.
 
-**It found a bug the 518 tests and 2,000 campaign trials missed.** The guard
+**It found a bug the unit tests and 2,000 campaign trials had missed.** The guard
 remembered only the *last* rolled-back model. In 6 steps the checker
 produced: model 2 rolled back, model 3 rolled back, model 3 retried, then
 model 2 answers and drives the robot while model 3 is on probation. That
@@ -206,15 +229,15 @@ earns control back after 200 consecutive clean proposals.
 
 **The recoverable region is computed, not hand-tuned.** The safe controller
 is an LQR synthesised at start-up from the plant model. The envelope is the
-Lyapunov sublevel set `{z : zᵀPz ≤ c}` with `c` chosen so the LQR never
-saturates inside it, which makes it invariant: any state the guard admits,
+Lyapunov sublevel set `{z : zᵀPz ≤ c}` with `c` chosen so that inside it the LQR
+never saturates and the cart never reaches the end of the track, which makes it invariant: any state the guard admits,
 the safe controller can recover. The test suite checks this on the
 *nonlinear* plant from 300 random boundary states.
 
 **Safe model updates.** `load <model>` on the control path: the guard
 validates the file (format + CRC) before the AI ever sees it, then runs the
 new model on probation (canary) for 10 s. During probation the model must
-keep the robot inside 30% of the recoverable region, so a subtly wrong model
+keep the robot's motion inside 30% of the recoverable region, so a subtly wrong model
 is caught long before it nears the real edge. Any failure rolls back to the
 last promoted model; a clean probation promotes it. A model that never
 answers in time is rolled back on its first missed deadline, while isolated
@@ -276,8 +299,8 @@ produce the same text formats (`src/core/report.c`).
 
 **Guided demo:** the *Guided demo* button (or key `D`, or opening `/?demo`)
 runs every fault in order with on-screen captions, in about one minute: crash,
-hang, NaN burst, push, then the broken, corrupt, too-slow and good model
-updates.
+hang, NaN burst, push, a malicious AI, then the broken, corrupt, tampered,
+too-slow and good model updates.
 
 ### QNX 8.0 target (QEMU x86_64)
 
@@ -307,6 +330,8 @@ cat /dev/backstop/events
 deadline <us>                 set the AI response budget
 force safe | force auto       pin SAFE mode / release it
 fault crash|hang|nan|slow [n] inject a doer fault (n ticks)
+fault evil[-tilt|-drift|-chatter|-breakout] [n]   malicious AI (docs/red-team.md)
+stats reset                   start the counters and peaks from zero
 push <rad/s>                  shove the robot
 load <path.bsnn>              hot-swap the model (canary + rollback)
 reset                         reset the plant to upright
