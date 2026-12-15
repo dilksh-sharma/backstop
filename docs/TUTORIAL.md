@@ -3,7 +3,8 @@
 **What you'll build:** a supervisor that gives an untrusted process (an AI
 model, a plugin, third-party code) one job per millisecond. It then decides,
 every cycle and within a bounded time, whether to use the answer or a safe
-fallback. The same pattern is the core of [Backstop](../README.md).
+fallback. The same pattern is the core of [Backstop](../README.md), shown running
+in the [demo video](https://youtu.be/ucOkcK7ffww).
 
 **What you'll learn:**
 
