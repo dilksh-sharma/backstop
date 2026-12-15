@@ -25,7 +25,7 @@ instead of a hypervisor.
 
 > Built for the QNX Global Hackathon (Robotics & Medical). Runs on QNX 8.0.
 
-- **Demo video (under 3 min):** _YouTube link added before submission_
+- **Demo video (under 3 min):** https://youtu.be/ucOkcK7ffww
 - **Try it in your browser, nothing to install:** <https://dilksh-sharma.github.io/backstop/>.
   It replays a guided-demo run recorded on QNX 8.0 ([`www/recordings/demo.json`](www/recordings/demo.json)),
   through the same dashboard code that runs against the live target.
