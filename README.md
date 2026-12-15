@@ -269,7 +269,6 @@ system-caused misses are tolerated.
 | `docs/qnx-results.md` | What was measured on QNX 8.0 |
 | `docs/security.md` | The security policy, how it was built, what it blocks |
 | `docs/TUTORIAL.md` | Codelab: hard deadlines on an untrusted process with QNX message passing |
-| `docs/VIDEO.md` | Demo video shot list |
 
 ## Build and run
 
