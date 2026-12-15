@@ -3,9 +3,6 @@
 A plain-language guide to the project: the problem, how the system works, how
 it uses QNX, what the demo shows, and where the idea goes beyond a hackathon.
 
-Written 13 November 2026. Submission deadline: 15 December 2026, 2:00 pm
-Eastern (16 December, 00:30 IST).
-
 ---
 
 ## 1. The problem
@@ -129,7 +126,8 @@ Backstop computes the region from the physics instead:
    controller always decreases.
 3. The recoverable region is every state where `V ≤ c`. The level `c` is
    chosen as large as possible such that, everywhere inside, the safe
-   controller never needs more force than the motor has.
+   controller never needs more force than the motor has and the cart never
+   reaches the end of its track.
 
 Inside that region the safe controller is never saturated and `V` only goes
 down, so **once inside, the robot never leaves it under the safe
@@ -140,9 +138,10 @@ The guard predicts the next state using the same physics model, so the check
 is "after this command, will we still be inside?". If not, the command is
 refused before it is applied.
 
-**Verified:** the tests start the full *nonlinear* robot simulation from 2,000
-random points on the edge of the region. The safe controller recovered every
-one, and the robot never left the region (worst case: 99.8% of the limit).
+**Verified:** the tests start the full *nonlinear* robot simulation from 300
+random points on the edge of the region and run each for 30 s. The safe
+controller recovered every one, and the robot never left the region or the
+track.
 
 > A technical note found along the way: the textbook formula for computing
 > the LQR blew up numerically at 1 kHz. The code uses the numerically stable
@@ -162,9 +161,9 @@ When an operator loads a new model (`load <file>`):
    robot keeps running. The robot does not stop.
 3. **Probation (canary).** The new model runs on probation for 10,000 clean
    cycles (10 s). While on probation it gets a **tighter safety region**:
-   its commands must keep the robot within 30% of the full recoverable region.
-   Good models use under 20%; a subtly wrong one drifts past 30% long before
-   it could get near the real edge.
+   its commands must keep the robot's motion within 30% of the full
+   recoverable region. A subtly wrong model drifts past that long before it
+   could get near the real edge.
 4. **Rollback.** If anything fails during probation (unsafe output, missed
    deadline, crash), the guard immediately rolls back to the last good model.
    That model's answers are refused from then on, and the event is logged.
@@ -242,7 +241,7 @@ From a QNX shell, `cat /dev/backstop/stats` and
 `echo "fault crash" > /dev/backstop/ctl` just work. No special client
 library is needed.
 
-### Timing we will measure on QNX
+### Timing measured on QNX
 
 - **Cycle jitter:** how far the actual tick spacing strays from 1 ms.
 - **AI response time:** from the state reply to the AI's answer.
@@ -328,8 +327,6 @@ updated often, because it is never trusted in the first place.
 
 ## 13. Honest limits
 
-Worth stating in the submission:
-
 - **The guarantee is only as good as the model.** The recoverable region is
   computed from the physics equations; if the real machine differs (mass,
   friction, sensor noise), the margin must absorb it. The region uses 90% of
@@ -356,47 +353,32 @@ Worth stating in the submission:
 | Potential impact | safe AI updates for robots, vehicles and medical devices; takeover time is a hard real-time deadline |
 | Innovation and AI creativity | the AI treated as untrusted; microkernel isolation instead of a hypervisor; recoverable region derived from physics |
 
-Prizes targeted: Grand Prize; Best of Robotics & Medical; Best use of
-QNX-specific Technologies; Best Codelab / Tutorial (a tutorial reusing this
-code).
+## 15. Status
 
-## 15. Status (14 November 2026)
+**Running and measured on QNX 8.0** (QEMU x86_64, [qnx-results.md](qnx-results.md)):
 
-**Running and verified on QNX 8.0** (QEMU x86_64, see
-[qnx-results.md](qnx-results.md)):
-
-- `backstopd`, `doer`, `plantd` and `bs_web` build with `qcc` from SDP
-  8.0 with no warnings, and run on the target.
-- Every fault, injected on the target: crash, hang, kill while blocked, NaN,
-  slow answers, push, and the broken, corrupt, too-slow and good model
-  updates. All behave as designed, and the robot stayed upright.
-- Timing measured on the target: AI answer time mean 6.7 µs (max 243 µs) and
-  a 98.8% share of control in a quiet run. The cycle-time spread comes from
-  nested virtualization (QNX in QEMU in WSL2) and is documented.
-- The dashboard is served from QNX; the guided demo runs end to end against it.
-- One-command VM build (`scripts/qemu-image.sh`, no root needed) and deploy
-  (`scripts/deploy.sh`).
-- A QNX security policy, enforced on the target: a process with the AI's type
-  is denied every attempt to bypass the guard (0 of 5), and even the root
-  shell can't drive the robot ([security.md](security.md)).
+- Every fault injected on the target: crash, hang, kill, NaN, slow answers,
+  push, a malicious AI, and broken, corrupt, tampered, too-slow and good model
+  updates. The robot stayed upright throughout.
+- A killed guard is back in about 10 ms under QNX's System Launch and Monitor
+  (`slm`), with the motor driver holding the robot in between.
+- With every CPU taken by higher-priority threads the AI starves, and the
+  guard keeps its 1 ms cycle ([timing-under-load.md](timing-under-load.md)).
+- An enforced security policy: a process with the AI's type is denied every
+  attempt to bypass the guard (0 of 5), and even the root shell can't drive
+  the robot ([security.md](security.md)).
 
 **Verified on a PC:**
 
-- 501 automated checks, including the end-to-end story.
-- Fault campaign: 9 scenarios × 100 trials, clean and with system jitter.
-  Every bad update is rejected, every good one promoted, and the robot never
-  fell ([fault-campaign-host.md](fault-campaign-host.md)).
+- 519 automated checks, and an exhaustive check of the guard's decision logic
+  (`make verify`).
+- Fault campaign: 10 scenarios x 100 trials, clean and with system jitter;
+  red team: 1,000 trials. The robot never fell
+  ([fault-campaign-host.md](fault-campaign-host.md), [red-team.md](red-team.md)).
 
-**Changed because of what QNX showed:** the guard merges catch-up timer
-ticks; a model on probation gets a tighter envelope (30%) and a 10 s
-probation; and an isolated system-caused deadline miss no longer rolls back
-a good model.
+**Not done:** a run on real hardware. The robot is simulated, and worst-case
+timing on a physical board is still to be measured.
 
-**Still to do:**
-
-- the under-3-minute demo video (shot list in [VIDEO.md](VIDEO.md))
-- the public repository and submission text
-- optional: a run on real hardware (Raspberry Pi 4 with `make qnx ARCH=aarch64le`)
 ## 16. Glossary
 
 | Term | Meaning |
